@@ -859,7 +859,6 @@ fn report_diagnostics(report: &ValidationReport) -> Vec<JobDiagnostic> {
 }
 
 fn validation_diagnostic(diagnostic: &Diagnostic) -> JobDiagnostic {
-    let path = diagnostic.path.clone();
     JobDiagnostic {
         severity: match diagnostic.severity {
             Severity::Error => DiagnosticSeverity::Error,
@@ -868,10 +867,10 @@ fn validation_diagnostic(diagnostic: &Diagnostic) -> JobDiagnostic {
         phase: DiagnosticPhase::Validation,
         code: diagnostic.code.to_owned(),
         message: diagnostic.message.clone(),
-        row_index: context_index(&path, "rows["),
-        page_index: context_index(&path, "pages["),
-        element_path: path.contains("elements[").then(|| path.clone()),
-        path: Some(path),
+        path: Some(diagnostic.path.clone()),
+        row_index: diagnostic.row_index,
+        page_index: diagnostic.page_index,
+        element_path: diagnostic.element_path.clone(),
     }
 }
 
@@ -1098,15 +1097,6 @@ fn fail_prepared_rows(
             vec![diagnostic],
         );
     }
-}
-
-fn context_index(value: &str, prefix: &str) -> Option<usize> {
-    let (_, tail) = value.split_once(prefix)?;
-    tail.chars()
-        .take_while(char::is_ascii_digit)
-        .collect::<String>()
-        .parse()
-        .ok()
 }
 
 fn validate_name_pattern(pattern: &str) -> Result<(), String> {
