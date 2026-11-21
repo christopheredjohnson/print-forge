@@ -268,7 +268,9 @@ preserve machine-readable status and row/page/element context.
 
 The renderer-neutral `LayoutEngine` trait accepts `LayoutOptions`, and the
 `DocumentRenderer` trait returns the stable `PdfResult`/`PdfError` boundary.
-`PdfError` distinguishes preflight, rendering, and conformance failures. The
+`PdfError` distinguishes preflight, rendering, and conformance failures, and
+`PdfError::location()` returns the typed page index and source path of the draw
+command that failed, when there is one. The
 dataset crate exposes `DatasetError`, `DatasetFormat`, `visit_path`,
 `visit_csv_reader`, and `visit_json_reader` for typed failures and bounded-memory
 row processing. Public error enums are non-exhaustive so new variants can be

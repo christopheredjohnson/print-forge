@@ -943,7 +943,7 @@ fn render_row(
     }
     let pdf = PdfRenderer
         .render_with_options(&document, pdf_options)
-        .map_err(|error| Box::new(pdf_diagnostic(Some(row_index), error)))?;
+        .map_err(|error| Box::new(pdf_diagnostic(PageOrigin::Row(row_index), error)))?;
     Ok((document, pdf))
 }
 
@@ -966,7 +966,7 @@ fn render_combined(
     };
     let pdf = PdfRenderer
         .render_with_options(&document, pdf_options)
-        .map_err(|error| Box::new(pdf_diagnostic(None, error)))?;
+        .map_err(|error| Box::new(pdf_diagnostic(PageOrigin::Combined(prepared), error)))?;
     Ok((document, pdf))
 }
 
@@ -989,25 +989,53 @@ fn layout_diagnostic(row_index: usize, error: LayoutError) -> JobDiagnostic {
     )
 }
 
-fn pdf_diagnostic(row_index: Option<usize>, error: PdfError) -> JobDiagnostic {
-    let message = row_index.map_or_else(
-        || format!("failed to render combined PDF: {error}"),
-        |row_index| format!("failed to render dataset row {row_index}: {error}"),
-    );
+/// Which dataset rows produced the pages of a rendered PDF.
+#[derive(Clone, Copy)]
+enum PageOrigin<'a> {
+    /// Every page belongs to this row.
+    Row(usize),
+    /// Pages are the prepared rows' pages, concatenated in order.
+    Combined(&'a [PreparedRow]),
+}
+
+impl PageOrigin<'_> {
+    /// Maps a document page index to its dataset row and row-local page index.
+    fn resolve(self, page_index: usize) -> Option<(usize, usize)> {
+        match self {
+            Self::Row(row_index) => Some((row_index, page_index)),
+            Self::Combined(prepared) => {
+                let mut first_page = 0;
+                for row in prepared {
+                    let pages = row.document.pages.len();
+                    if page_index < first_page + pages {
+                        return Some((row.row_index, page_index - first_page));
+                    }
+                    first_page += pages;
+                }
+                None
+            }
+        }
+    }
+}
+
+fn pdf_diagnostic(origin: PageOrigin<'_>, error: PdfError) -> JobDiagnostic {
+    let message = match origin {
+        PageOrigin::Row(row_index) => format!("failed to render dataset row {row_index}: {error}"),
+        PageOrigin::Combined(_) => format!("failed to render combined PDF: {error}"),
+    };
     let phase = match error {
         PdfError::Preflight(_) => DiagnosticPhase::Preflight,
         PdfError::Render(_) | PdfError::Conformance(_) => DiagnosticPhase::Rendering,
         _ => DiagnosticPhase::Rendering,
     };
-    let page_index = context_index(&message, "page ");
-    let element_path = message
-        .split_once(", element ")
-        .map(|(_, value)| value.split(':').next().unwrap_or(value).to_owned());
-    let row_index = row_index.or_else(|| {
-        element_path
-            .as_deref()
-            .and_then(|path| context_index(path, "rows["))
-    });
+    let location = error.location();
+    let resolved = location.and_then(|location| origin.resolve(location.page_index));
+    let row_index = match origin {
+        PageOrigin::Row(row_index) => Some(row_index),
+        PageOrigin::Combined(_) => resolved.map(|(row_index, _)| row_index),
+    };
+    let page_index = resolved.map(|(_, page_index)| page_index);
+    let element_path = location.map(|location| location.source_path.clone());
     JobDiagnostic {
         severity: DiagnosticSeverity::Error,
         phase,
@@ -1450,20 +1478,76 @@ mod tests {
         );
     }
 
+    fn prepared_row(row_index: usize, pages: usize) -> super::PreparedRow {
+        super::PreparedRow {
+            row_index,
+            warnings: 0,
+            document: print_forge_engine::ResolvedDocument {
+                title: String::new(),
+                width_pt: 100.0,
+                height_pt: 100.0,
+                bleed_pt: 0.0,
+                metadata: Default::default(),
+                pages: vec![print_forge_engine::ResolvedPage::default(); pages],
+            },
+        }
+    }
+
+    fn located_render_error(page_index: usize, source_path: &str) -> super::PdfError {
+        super::PdfError::Render(anyhow::anyhow!("fixture failure").context(
+            print_forge_pdf::PdfErrorLocation::new(page_index, source_path),
+        ))
+    }
+
     #[test]
-    fn combined_pdf_diagnostics_recover_typed_row_page_and_element_context() {
+    fn combined_pdf_diagnostics_map_document_pages_back_to_rows() {
+        let prepared = [prepared_row(2, 2), prepared_row(7, 2)];
         let diagnostic = super::pdf_diagnostic(
-            None,
+            super::PageOrigin::Combined(&prepared),
+            located_render_error(3, "rows[7].pages[1].elements[2]"),
+        );
+
+        assert_eq!(diagnostic.phase, DiagnosticPhase::Rendering);
+        assert_eq!(diagnostic.row_index, Some(7));
+        assert_eq!(diagnostic.page_index, Some(1));
+        assert_eq!(
+            diagnostic.element_path.as_deref(),
+            Some("rows[7].pages[1].elements[2]")
+        );
+        assert!(
+            diagnostic
+                .message
+                .starts_with("failed to render combined PDF: PDF rendering failed: page 3")
+        );
+    }
+
+    #[test]
+    fn pdf_diagnostics_do_not_infer_context_from_message_text() {
+        let prepared = [prepared_row(0, 1)];
+        let diagnostic = super::pdf_diagnostic(
+            super::PageOrigin::Combined(&prepared),
             super::PdfError::Render(anyhow::anyhow!(
                 "page 3, element rows[7].pages[1].elements[2]: fixture failure"
             )),
         );
 
-        assert_eq!(diagnostic.row_index, Some(7));
-        assert_eq!(diagnostic.page_index, Some(3));
+        assert_eq!(diagnostic.row_index, None);
+        assert_eq!(diagnostic.page_index, None);
+        assert_eq!(diagnostic.element_path, None);
+    }
+
+    #[test]
+    fn row_pdf_diagnostics_keep_the_row_and_page_from_the_location() {
+        let diagnostic = super::pdf_diagnostic(
+            super::PageOrigin::Row(4),
+            located_render_error(1, "rows[4].pages[1].elements[0]"),
+        );
+
+        assert_eq!(diagnostic.row_index, Some(4));
+        assert_eq!(diagnostic.page_index, Some(1));
         assert_eq!(
             diagnostic.element_path.as_deref(),
-            Some("rows[7].pages[1].elements[2]")
+            Some("rows[4].pages[1].elements[0]")
         );
     }
 }
