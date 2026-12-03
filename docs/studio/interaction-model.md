@@ -1,0 +1,82 @@
+# Proposed Studio MVP interaction model
+
+Status: **proposed — not approved** (PRI-31). This is the model the
+[Studio editor](../../apps/studio) embodies. It is
+approved only after the moderated sessions in
+[prototype-test-plan.md](prototype-test-plan.md) and the decision record in
+[findings.md](findings.md). Full canvas implementation must not start before
+that sign-off.
+
+## Principles
+
+1. **Product first, canvas second.** Authors start by choosing what they are
+   making (business card size, label stock), not a blank page size. Studio
+   derives trim, bleed, safe area, and sheet geometry.
+2. **Records are first-class.** The author always sees a real record, can step
+   through every record, and sees which records have problems.
+3. **Problems are found while designing, not at export.** Checks run on every
+   change against every record, are written in plain language, and offer a
+   one-click fix where one exists.
+4. **Export cannot produce a file the engine would reject.** Errors block
+   export; warnings are shown but do not block.
+5. **The JSON template is an output, not a UI.** Authors never edit schema
+   paths, units objects, or lower-left coordinates.
+
+## Workflow
+
+| Step | Interaction | Engine mapping |
+| --- | --- | --- |
+| Create project | Choose *Business cards* or *Sheet labels*, then a size or stock and *Blank* or *Starter layout*. | `document.width/height/bleed`; labels become a grid `repeater` of one `group`. |
+| Add elements | Text, Line, Box, QR code from the left panel; drag to move, corner handle to resize, arrow keys nudge (⇧ for 1/8 in), snap to 1/32 in (⌥ disables). | `text`, `line`, `rectangle`, `qr_code`. |
+| Edit elements | Right-hand inspector: content, size, color, alignment, bold, "When text doesn't fit", and numeric Left/Top/Width/Height in inches or mm from the **top-left of the trimmed card or label**. | Studio converts top-left to the engine's lower-left origin and to points on export. |
+| Bind data | Load a CSV (first row = headings). Field chips insert `{{field}}` into the selected text at the cursor, or create a new text box when nothing is selected. | `fields[]` (cards); collection field `labels` (labels). |
+| Preview records | Record bar under the canvas: previous/next, a dot per record (red = error), and *Show data* / *Show field names*. Labels add a *Sheet* view that places every record on the stock. | Same resolution rules as `{{field}}` substitution. |
+| Validate | 300 ms after each edit the editor sends the job to the Studio server, which runs it through `print_forge_application::render` as a dry run (the same pipeline as `print-forge render`): it validates the template and every record, lays each record out, and runs PDF preflight (print-ready for cards). The *Checks* drawer shows the results in plain language with fix buttons (*Shrink text to fit*, *Edit record*, *Allow empty*, *Move inside*, *Move into safe area*, *Make square*), plus Studio-only checks (safe area, empty text, small QR codes, unknown fields, required fields inside labels). | Engine `validate` diagnostics (`element.outside_bleed`, `dataset.empty_required_field`, `qr_code.not_square`, …) and layout failures such as text overflow, mapped back to the element and record. |
+| Edit data | Values for the current record are editable in the Data tab; edits affect export only, never the source file. | Exported CSV / JSON dataset. |
+| Save | Explicit *Save* (⌘S) with an *Unsaved changes* indicator and a leave-page guard. Projects are stored by the Studio server and listed on the start screen. Undo/redo (⌘Z / ⇧⌘Z) covers every edit. | — |
+| Export | *Export PDF* shows a blocking list of errors **or** the export options (print-ready; all cards or only the current record). *Create PDF* has the engine render the file and shows it as a proof before *Download PDF*. Developers can download the template and dataset and see the equivalent CLI command. | `POST /api/render`, equivalent to `print-forge render … [--print-ready]`. |
+
+## Verified engine round trip
+
+On 2026-12-03 the editor was exercised end to end against the Studio server:
+
+- Business cards from *Blank* with `task1-team.csv`: the engine flagged the
+  empty title on record 3 and title overflow on records 2 and 4. After
+  *Edit record* and *Shrink text to fit* all checks passed and the engine
+  rendered a 4-page PDF/X-4.
+- Labels on 30-up address stock with `task2-recipients.csv`: Studio flagged the
+  empty postal code (record 6) and the engine flagged overflow on label 9.
+  After fixes the engine rendered 12 labels on one sheet, 3 across.
+- Earlier, with the single-file prototype, a 2-up shipping stock with a column
+  gutter rendered 12 labels on 2 sheets of 10 through the CLI.
+
+## Known limits (do not test these as findings)
+
+- QR codes show a placeholder pattern on the canvas; the engine encodes the
+  real value in the PDF.
+- The canvas uses the browser's Helvetica/Arial and approximates engine line
+  breaking. Overflow errors come from the engine, so the Checks drawer is
+  authoritative, but a borderline label may look as though it fits on the
+  canvas while the engine reports overflow (or the reverse).
+- For labels the engine reports which label overflowed but not which element;
+  Studio guesses the element by measuring text in the browser.
+- One user at a time: the server has no accounts and no conflict handling.
+- Images, SVG logos, barcodes, tables, stacks, multi-page layouts, element
+  locking beyond position, and import of existing templates are out of scope.
+
+## Open design questions the sessions must answer
+
+1. Do authors expect top-left inches/mm, or do any (P2) expect points or
+   lower-left coordinates?
+2. Is click-to-insert a field chip discoverable, or do authors expect to drag
+   fields onto the canvas or type `{{`?
+3. Do authors notice the Checks drawer and dots before pressing Export, or does
+   the blocked export become the primary way they discover problems?
+4. Is *Shrink text to fit* an acceptable default fix, or do authors want to
+   edit the record or resize the box?
+5. Is editing data inside Studio wanted, or does it feel risky compared with
+   fixing the spreadsheet?
+6. Do label authors choose stock from a list successfully, and do they need a
+   "start at label N" option for partly used sheets?
+7. Explicit save vs. autosave: does anyone lose work or expect autosave?
+8. Is a proof step before export valued or skipped?
