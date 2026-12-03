@@ -334,6 +334,112 @@ fn rejects_invalid_flow_layout_contracts() {
     assert!(codes.contains(&"flow.keep_together_page_break"));
     assert!(codes.contains(&"flow.missing_size_hint"));
     assert!(codes.contains(&"flow.page_break_in_horizontal_stack"));
+
+    let context = |code: &str| {
+        let diagnostic = report
+            .errors()
+            .find(|diagnostic| diagnostic.code == code)
+            .unwrap();
+        (
+            diagnostic.row_index,
+            diagnostic.page_index,
+            diagnostic.element_path.as_deref(),
+        )
+    };
+    assert_eq!(
+        context("flow.page_break_in_repeating_content"),
+        (None, Some(0), Some("pages[0].header[0]"))
+    );
+    assert_eq!(
+        context("flow.invalid_orphans"),
+        (None, Some(0), Some("pages[0].elements[0]"))
+    );
+    assert_eq!(
+        context("flow.missing_size_hint"),
+        (None, Some(0), Some("pages[0].elements[0].children[0]"))
+    );
+}
+
+#[test]
+fn template_level_diagnostics_have_no_page_or_element_context() {
+    let template = template(
+        r#"{
+          "name": " ",
+          "document": {
+            "width": { "value": 100, "unit": "points" },
+            "height": { "value": 100, "unit": "points" }
+          },
+          "pages": [{ "elements": [] }]
+        }"#,
+    );
+
+    let report = validate_template(&template);
+    let diagnostic = report
+        .errors()
+        .find(|diagnostic| diagnostic.code == "template.empty_name")
+        .unwrap();
+
+    assert_eq!(diagnostic.row_index, None);
+    assert_eq!(diagnostic.page_index, None);
+    assert_eq!(diagnostic.element_path, None);
+}
+
+#[test]
+fn row_diagnostics_carry_typed_row_page_and_element_context() {
+    let template = template(
+        r##"{
+          "name": "Row context",
+          "document": {
+            "width": { "value": 100, "unit": "points" },
+            "height": { "value": 100, "unit": "points" }
+          },
+          "fields": [
+            { "name": "title", "field_type": "text", "required": true }
+          ],
+          "pages": [
+            { "elements": [] },
+            {
+              "header": [{
+                "type": "table",
+                "position": {
+                  "x": { "value": 10, "unit": "points" },
+                  "y": { "value": 10, "unit": "points" },
+                  "width": { "value": 80, "unit": "points" },
+                  "height": { "value": 80, "unit": "points" }
+                },
+                "source": "items",
+                "columns": [
+                  { "field": "name", "header": "Name", "width": { "type": "percent", "value": 100 } }
+                ]
+              }],
+              "elements": []
+            }
+          ]
+        }"##,
+    );
+    let dataset =
+        Dataset::from_json_reader(r#"[{"title":"ok","items":[]},{"title":"ok"}]"#.as_bytes())
+            .unwrap();
+
+    let report = validate_job(&template, &dataset);
+    let table = report
+        .errors()
+        .find(|diagnostic| diagnostic.code == "table.missing_source")
+        .unwrap();
+    assert_eq!(table.path, "rows[1].items");
+    assert_eq!(table.row_index, Some(1));
+    assert_eq!(table.page_index, Some(1));
+    assert_eq!(table.element_path.as_deref(), Some("pages[1].header[0]"));
+
+    let dataset = Dataset::from_json_reader(r#"[{"items":[]}]"#.as_bytes()).unwrap();
+    let report = validate_job(&template, &dataset);
+    let field = report
+        .errors()
+        .find(|diagnostic| diagnostic.code == "dataset.missing_required_field")
+        .unwrap();
+    assert_eq!(field.row_index, Some(0));
+    assert_eq!(field.page_index, None);
+    assert_eq!(field.element_path, None);
 }
 
 #[test]

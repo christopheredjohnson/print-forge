@@ -12,6 +12,7 @@ so additional renderers can be added without changing the project format.
 
 ```text
 apps/cli          Command-line entry point
+crates/application Reusable render-job orchestration and typed outcomes
 crates/template   Serializable template schema
 crates/dataset    CSV and JSON dataset loading
 crates/engine     Renderer-neutral resolved document and draw commands
@@ -253,9 +254,23 @@ current row's document.
 
 ## Library API
 
+`print-forge-application` is the shared in-process entry point used by the CLI
+and available to services, workers, and interactive applications. A
+`RenderRequest` accepts a parsed `Template`, a `DatasetSource`, assets, render
+options, row limits, and warning policy. `DatasetSource::InMemory` accepts a
+`Dataset`; `DatasetSource::Streaming` accepts any repeatable `RowSource` and is
+used by the CLI to preserve bounded-memory row processing. Callers choose an
+`OutputWriter`; the included `MemoryOutputWriter` returns PDF bytes without
+filesystem output, and `AssetSource::Bundled` accepts asset bytes without
+requiring caller-managed paths. `render_with_progress` reports typed progress events while
+`RenderOutcome`, `JobSummary`, `RecordSummary`, `JobDiagnostic`, and `JobError`
+preserve machine-readable status and row/page/element context.
+
 The renderer-neutral `LayoutEngine` trait accepts `LayoutOptions`, and the
 `DocumentRenderer` trait returns the stable `PdfResult`/`PdfError` boundary.
-`PdfError` distinguishes preflight, rendering, and conformance failures. The
+`PdfError` distinguishes preflight, rendering, and conformance failures, and
+`PdfError::location()` returns the typed page index and source path of the draw
+command that failed, when there is one. The
 dataset crate exposes `DatasetError`, `DatasetFormat`, `visit_path`,
 `visit_csv_reader`, and `visit_json_reader` for typed failures and bounded-memory
 row processing. Public error enums are non-exhaustive so new variants can be

@@ -36,6 +36,53 @@ pub enum PdfError {
     Conformance(#[source] anyhow::Error),
 }
 
+impl PdfError {
+    /// The page and element the failure is attributed to, when it came from a
+    /// specific draw command rather than the document as a whole.
+    #[must_use]
+    pub fn location(&self) -> Option<&PdfErrorLocation> {
+        self.source_error().downcast_ref::<PdfErrorLocation>()
+    }
+
+    fn source_error(&self) -> &anyhow::Error {
+        match self {
+            Self::Preflight(error) | Self::Render(error) | Self::Conformance(error) => error,
+        }
+    }
+}
+
+/// The draw command a [`PdfError`] is attributed to.
+///
+/// `page_index` is zero-based within the rendered [`ResolvedDocument`], and
+/// `source_path` is the command's `source_path` exactly as the layout engine
+/// (or the caller) set it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PdfErrorLocation {
+    pub page_index: usize,
+    pub source_path: String,
+}
+
+impl PdfErrorLocation {
+    #[must_use]
+    pub fn new(page_index: usize, source_path: impl Into<String>) -> Self {
+        Self {
+            page_index,
+            source_path: source_path.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for PdfErrorLocation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "page {}, element {}",
+            self.page_index, self.source_path
+        )
+    }
+}
+
 pub type PdfResult<T> = std::result::Result<T, PdfError>;
 
 /// Renderer boundary for applications that provide an alternative PDF backend.
@@ -135,9 +182,7 @@ impl PdfRenderer {
                     DrawCommand::Barcode(barcode) => render_barcode(barcode, &mut ops),
                 };
 
-                result.with_context(|| {
-                    format!("page {page_index}, element {}", command.source_path)
-                })?;
+                result.with_context(|| PdfErrorLocation::new(page_index, &command.source_path))?;
             }
 
             ops.push(Op::RestoreGraphicsState);
@@ -231,31 +276,37 @@ fn preflight_document_inner(document: &ResolvedDocument, options: &PdfRenderOpti
     let require_embedded_fonts = options.require_embedded_fonts || options.pdf_x.is_some();
     for (page_index, page) in document.pages.iter().enumerate() {
         for command in &page.commands {
-            match &command.command {
-                DrawCommand::Text(text) if require_embedded_fonts => {
-                    if let ResolvedFont::Builtin(name) = &text.font {
-                        bail!(
-                            "page {page_index}, element {}: font {name:?} is a built-in PDF font; print-ready output requires an embedded external font",
-                            command.source_path
-                        );
-                    }
-                }
-                DrawCommand::Image(image) => {
-                    if let Some(minimum) = options.min_image_dpi {
-                        let dpi = effective_image_dpi(image).with_context(|| {
-                            format!("page {page_index}, element {}", command.source_path)
-                        })?;
-                        ensure!(
-                            dpi + 0.01 >= minimum,
-                            "page {page_index}, element {}: image {} resolves to {dpi:.1} DPI; minimum is {minimum:.1} DPI",
-                            command.source_path,
-                            image.source.display()
-                        );
-                    }
-                }
-                _ => {}
+            preflight_command(&command.command, options, require_embedded_fonts)
+                .with_context(|| PdfErrorLocation::new(page_index, &command.source_path))?;
+        }
+    }
+    Ok(())
+}
+
+fn preflight_command(
+    command: &DrawCommand,
+    options: &PdfRenderOptions,
+    require_embedded_fonts: bool,
+) -> Result<()> {
+    match command {
+        DrawCommand::Text(text) if require_embedded_fonts => {
+            if let ResolvedFont::Builtin(name) = &text.font {
+                bail!(
+                    "font {name:?} is a built-in PDF font; print-ready output requires an embedded external font"
+                );
             }
         }
+        DrawCommand::Image(image) => {
+            if let Some(minimum) = options.min_image_dpi {
+                let dpi = effective_image_dpi(image)?;
+                ensure!(
+                    dpi + 0.01 >= minimum,
+                    "image {} resolves to {dpi:.1} DPI; minimum is {minimum:.1} DPI",
+                    image.source.display()
+                );
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -1062,7 +1113,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        DocumentRenderer, PdfRenderOptions, PdfRenderer, PdfXStandard, read_box, validate_pdf_x,
+        DocumentRenderer, PdfError, PdfErrorLocation, PdfRenderOptions, PdfRenderer, PdfXStandard,
+        read_box, validate_pdf_x,
     };
 
     fn print_ready_fixture() -> ResolvedDocument {
@@ -1174,9 +1226,43 @@ mod tests {
             }],
         };
 
-        let error = PdfRenderer.render(&document).unwrap_err().to_string();
+        let error = PdfRenderer.render(&document).unwrap_err();
 
-        assert!(error.contains("page 0, element pages[0].elements[3]"));
+        assert!(matches!(error, PdfError::Render(_)));
+        assert_eq!(
+            error.location(),
+            Some(&PdfErrorLocation::new(0, "pages[0].elements[3]"))
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("page 0, element pages[0].elements[3]")
+        );
+    }
+
+    #[test]
+    fn document_level_failures_have_no_location() {
+        let mut document = print_ready_fixture();
+        document.bleed_pt = -1.0;
+
+        let error = PdfRenderer.render(&document).unwrap_err();
+
+        assert!(matches!(error, PdfError::Preflight(_)));
+        assert_eq!(error.location(), None);
+    }
+
+    #[test]
+    fn location_survives_outer_context() {
+        let error = PdfError::Render(
+            anyhow::anyhow!("fixture failure")
+                .context(PdfErrorLocation::new(2, "pages[2].elements[0]"))
+                .context("outer context"),
+        );
+
+        assert_eq!(
+            error.location(),
+            Some(&PdfErrorLocation::new(2, "pages[2].elements[0]"))
+        );
     }
 
     #[test]
@@ -1304,10 +1390,15 @@ mod tests {
 
         let error = PdfRenderer
             .render_with_options(&document, &options)
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
 
+        assert!(matches!(error, PdfError::Preflight(_)));
+        assert_eq!(
+            error.location(),
+            Some(&PdfErrorLocation::new(0, "pages[0].elements[3]"))
+        );
+        let error = error.to_string();
         assert!(error.contains("minimum is 300.0 DPI"));
-        assert!(error.contains("pages[0].elements[3]"));
+        assert!(error.contains("page 0, element pages[0].elements[3]: image"));
     }
 }

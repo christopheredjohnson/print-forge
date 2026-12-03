@@ -28,11 +28,22 @@ impl fmt::Display for Severity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Diagnostic {
     pub severity: Severity,
     pub code: &'static str,
     pub path: String,
     pub message: String,
+    /// Zero-based dataset row the diagnostic was raised for, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_index: Option<usize>,
+    /// Zero-based template page the diagnostic belongs to, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_index: Option<usize>,
+    /// Template path of the innermost element the diagnostic belongs to, such as
+    /// `pages[0].header[1]` or `pages[0].elements[2].children[0]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element_path: Option<String>,
 }
 
 impl fmt::Display for Diagnostic {
@@ -89,6 +100,9 @@ impl ValidationReport {
             code,
             path: path.into(),
             message: message.into(),
+            row_index: None,
+            page_index: None,
+            element_path: None,
         });
     }
 
@@ -98,7 +112,16 @@ impl ValidationReport {
             code,
             path: path.into(),
             message: message.into(),
+            row_index: None,
+            page_index: None,
+            element_path: None,
         });
+    }
+
+    /// Applies `annotate` to every diagnostic recorded since `start`, a value
+    /// previously read from `self.diagnostics.len()`.
+    fn annotate_since(&mut self, start: usize, annotate: impl FnMut(&mut Diagnostic)) {
+        self.diagnostics[start..].iter_mut().for_each(annotate);
     }
 
     fn append(&mut self, mut other: Self) {
@@ -213,6 +236,7 @@ pub fn validate_data_row(template: &Template, row: &DataRow, row_index: usize) -
         validate_row_field(row, row_index, field, &mut report);
     }
     for (page_index, page) in template.pages.iter().enumerate() {
+        let page_start = report.diagnostics.len();
         for (section, elements) in [
             ("header", &page.header),
             ("footer", &page.footer),
@@ -228,11 +252,33 @@ pub fn validate_data_row(template: &Template, row: &DataRow, row_index: usize) -
                 );
             }
         }
+        report.annotate_since(page_start, |diagnostic| {
+            diagnostic.page_index.get_or_insert(page_index);
+        });
     }
+    report.annotate_since(0, |diagnostic| {
+        diagnostic.row_index.get_or_insert(row_index);
+    });
     report
 }
 
 fn validate_table_data(
+    element: &Element,
+    template_path: &str,
+    row: &DataRow,
+    row_index: usize,
+    report: &mut ValidationReport,
+) {
+    let start = report.diagnostics.len();
+    validate_table_data_contents(element, template_path, row, row_index, report);
+    report.annotate_since(start, |diagnostic| {
+        diagnostic
+            .element_path
+            .get_or_insert_with(|| template_path.to_owned());
+    });
+}
+
+fn validate_table_data_contents(
     element: &Element,
     template_path: &str,
     row: &DataRow,
@@ -511,6 +557,7 @@ fn validate_color(value: &str, path: impl Into<String>, report: &mut ValidationR
 }
 
 fn validate_page(page: &Page, page_index: usize, canvas: Canvas, report: &mut ValidationReport) {
+    let start = report.diagnostics.len();
     for (section, elements) in [("header", &page.header), ("footer", &page.footer)] {
         for (element_index, element) in elements.iter().enumerate() {
             let path = format!("pages[{page_index}].{section}[{element_index}]");
@@ -521,9 +568,28 @@ fn validate_page(page: &Page, page_index: usize, canvas: Canvas, report: &mut Va
         let path = format!("pages[{page_index}].elements[{element_index}]");
         validate_element(element, &path, canvas, PositionContext::Absolute, report);
     }
+    report.annotate_since(start, |diagnostic| {
+        diagnostic.page_index.get_or_insert(page_index);
+    });
 }
 
 fn validate_element(
+    element: &Element,
+    path: &str,
+    canvas: Canvas,
+    position_context: PositionContext,
+    report: &mut ValidationReport,
+) {
+    let start = report.diagnostics.len();
+    validate_element_contents(element, path, canvas, position_context, report);
+    report.annotate_since(start, |diagnostic| {
+        diagnostic
+            .element_path
+            .get_or_insert_with(|| path.to_owned());
+    });
+}
+
+fn validate_element_contents(
     element: &Element,
     path: &str,
     canvas: Canvas,
