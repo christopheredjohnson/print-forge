@@ -11,7 +11,9 @@ use std::{
 };
 
 use print_forge_dataset::{DataRow, Dataset};
-use print_forge_engine::{BasicLayoutEngine, LayoutError, LayoutOptions, ResolvedDocument};
+use print_forge_engine::{
+    BasicLayoutEngine, ElementLayoutError, LayoutError, LayoutOptions, ResolvedDocument,
+};
 use print_forge_pdf::{PdfError, PdfRenderer};
 use print_forge_template::Template;
 use print_forge_validation::{
@@ -322,6 +324,13 @@ pub struct JobDiagnostic {
     pub page_index: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub element_path: Option<String>,
+    /// Path of the innermost element the diagnostic belongs to, such as
+    /// `pages[0].elements[0].items[8].template.children[1]` for a child of a
+    /// repeated group. For layout failures `element_path` names the top-level
+    /// element and this field names the nested element that failed; for other
+    /// phases both fields hold the same path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub innermost_element_path: Option<String>,
 }
 
 impl std::fmt::Display for JobDiagnostic {
@@ -777,6 +786,7 @@ pub fn render_with_progress(
                             row_index: None,
                             page_index: None,
                             element_path: None,
+                            innermost_element_path: None,
                         };
                         fail_prepared_rows(
                             &prepared,
@@ -871,6 +881,7 @@ fn validation_diagnostic(diagnostic: &Diagnostic) -> JobDiagnostic {
         row_index: diagnostic.row_index,
         page_index: diagnostic.page_index,
         element_path: diagnostic.element_path.clone(),
+        innermost_element_path: diagnostic.element_path.clone(),
     }
 }
 
@@ -978,14 +989,22 @@ fn layout_diagnostic(row_index: usize, error: LayoutError) -> JobDiagnostic {
         } => (Some(*page_index), Some(element_path.clone())),
         LayoutError::Document { .. } => (None, None),
     };
-    row_diagnostic(
-        row_index,
-        DiagnosticPhase::Layout,
-        "layout.failed",
-        format!("failed to lay out dataset row {row_index}: {error}"),
-        page_index,
-        element_path,
-    )
+    let code = match error.root_cause() {
+        Some(ElementLayoutError::TextOverflow(_)) => "text.overflow",
+        _ => "layout.failed",
+    };
+    let innermost_element_path = error.innermost_element_path().map(str::to_owned);
+    JobDiagnostic {
+        innermost_element_path,
+        ..row_diagnostic(
+            row_index,
+            DiagnosticPhase::Layout,
+            code,
+            format!("failed to lay out dataset row {row_index}: {error}"),
+            page_index,
+            element_path,
+        )
+    }
 }
 
 /// Which dataset rows produced the pages of a rendered PDF.
@@ -1043,6 +1062,7 @@ fn pdf_diagnostic(origin: PageOrigin<'_>, error: PdfError) -> JobDiagnostic {
         path: element_path.clone(),
         row_index,
         page_index,
+        innermost_element_path: element_path.clone(),
         element_path,
     }
 }
@@ -1063,6 +1083,7 @@ fn row_diagnostic(
         path: element_path.clone(),
         row_index: Some(row_index),
         page_index,
+        innermost_element_path: element_path.clone(),
         element_path,
     }
 }
@@ -1076,14 +1097,18 @@ fn fail_prepared_rows(
 ) {
     for row in prepared {
         let context = (failure.row_index == Some(row.row_index)).then_some(failure);
-        let diagnostic = row_diagnostic(
-            row.row_index,
-            failure.phase.clone(),
-            &failure.code,
-            failure.message.clone(),
-            context.and_then(|diagnostic| diagnostic.page_index),
-            context.and_then(|diagnostic| diagnostic.element_path.clone()),
-        );
+        let diagnostic = JobDiagnostic {
+            innermost_element_path: context
+                .and_then(|diagnostic| diagnostic.innermost_element_path.clone()),
+            ..row_diagnostic(
+                row.row_index,
+                failure.phase.clone(),
+                &failure.code,
+                failure.message.clone(),
+                context.and_then(|diagnostic| diagnostic.page_index),
+                context.and_then(|diagnostic| diagnostic.element_path.clone()),
+            )
+        };
         progress(ProgressEvent::Diagnostic(diagnostic.clone()));
         progress(ProgressEvent::RowFailed {
             row_index: row.row_index,
@@ -1389,6 +1414,90 @@ mod tests {
         assert_eq!(
             diagnostic.element_path.as_deref(),
             Some("pages[0].elements[0]")
+        );
+        assert_eq!(
+            diagnostic.innermost_element_path.as_deref(),
+            Some("pages[0].elements[0]")
+        );
+        assert_eq!(diagnostic.code, "layout.failed");
+    }
+
+    fn label_grid_template() -> Template {
+        template(
+            r##"{
+              "type":"repeater",
+              "source":"labels",
+              "layout":"grid",
+              "template":{
+                "type":"group",
+                "position":{
+                  "x":{"value":0,"unit":"points"},
+                  "y":{"value":75,"unit":"points"},
+                  "width":{"value":25,"unit":"points"},
+                  "height":{"value":25,"unit":"points"}
+                },
+                "children":[
+                  {
+                    "type":"rectangle",
+                    "position":{
+                      "x":{"value":0,"unit":"points"},
+                      "y":{"value":0,"unit":"points"},
+                      "width":{"value":25,"unit":"points"},
+                      "height":{"value":25,"unit":"points"}
+                    }
+                  },
+                  {
+                    "type":"text",
+                    "position":{
+                      "x":{"value":1,"unit":"points"},
+                      "y":{"value":1,"unit":"points"},
+                      "width":{"value":23,"unit":"points"},
+                      "height":{"value":8,"unit":"points"}
+                    },
+                    "value":"{{address}}",
+                    "font_size":{"value":6,"unit":"points"},
+                    "overflow":"error"
+                  }
+                ]
+              }
+            }"##,
+        )
+    }
+
+    #[test]
+    fn nested_text_overflow_reports_its_code_and_innermost_element() {
+        let template = label_grid_template();
+        let mut labels = vec![json!({"address":"1 Elm"}); 10];
+        labels[8] = json!({"address":"1234 Exceptionally Long Boulevard Northwest"});
+        let dataset = Dataset {
+            rows: vec![serde_json::from_value(json!({ "labels": labels })).unwrap()],
+        };
+        let mut output = MemoryOutputWriter::default();
+        let outcome = render(RenderRequest::new(&template, &dataset), &mut output).unwrap();
+
+        assert!(!outcome.is_success());
+        let diagnostic = outcome
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.phase == DiagnosticPhase::Layout)
+            .unwrap();
+        assert_eq!(diagnostic.code, "text.overflow");
+        assert_eq!(diagnostic.row_index, Some(0));
+        assert_eq!(diagnostic.page_index, Some(0));
+        assert_eq!(
+            diagnostic.element_path.as_deref(),
+            Some("pages[0].elements[0]")
+        );
+        assert_eq!(
+            diagnostic.innermost_element_path.as_deref(),
+            Some("pages[0].elements[0].items[8].template.children[1]")
+        );
+        let record = &outcome.summary.records[0].diagnostics[0];
+        assert_eq!(record, diagnostic);
+        let serialized = serde_json::to_value(diagnostic).unwrap();
+        assert_eq!(
+            serialized["innermost_element_path"],
+            "pages[0].elements[0].items[8].template.children[1]"
         );
     }
 

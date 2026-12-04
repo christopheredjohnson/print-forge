@@ -294,6 +294,17 @@ requiring caller-managed paths. `render_with_progress` reports typed progress ev
 `RenderOutcome`, `JobSummary`, `RecordSummary`, `JobDiagnostic`, and `JobError`
 preserve machine-readable status and row/page/element context.
 
+A `JobDiagnostic` carries a stable `code`, its `phase`, and, when known, the
+zero-based `row_index` and `page_index`, the `element_path`, and the
+`innermost_element_path`. For layout failures, `element_path` names the
+top-level page element and `innermost_element_path` names the nested element
+that failed inside a group, stack, or repeater item, such as
+`pages[0].elements[0].items[8].template.children[1]`. For other phases both
+fields hold the same path. Text that does not fit its bounds under its
+`overflow` policy uses the `text.overflow` code; other layout failures use
+`layout.failed`. `LayoutError::innermost_element_path()` and
+`LayoutError::root_cause()` expose the same information to engine callers.
+
 The renderer-neutral `LayoutEngine` trait accepts `LayoutOptions`, and the
 `DocumentRenderer` trait returns the stable `PdfResult`/`PdfError` boundary.
 `PdfError` distinguishes preflight, rendering, and conformance failures, and
