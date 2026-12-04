@@ -26,12 +26,12 @@ that sign-off.
 
 | Step | Interaction | Engine mapping |
 | --- | --- | --- |
-| Create project | Choose *Business cards* or *Sheet labels*, then a size or stock and *Blank* or *Starter layout*. | `document.width/height/bleed`; labels become a grid `repeater` of one `group`. |
+| Create project | Choose *Business cards* or *Sheet labels*, then a size or stock and *Blank* or *Starter layout*. | `document.width/height/bleed`; labels become a grid `repeater` of one label-sized `group`, with the stock's gutters as `gap_x`/`gap_y` and each data column declared as an item field. |
 | Add elements | Text, Line, Box, QR code from the left panel; drag to move, corner handle to resize, arrow keys nudge (⇧ for 1/8 in), snap to 1/32 in (⌥ disables). | `text`, `line`, `rectangle`, `qr_code`. |
 | Edit elements | Right-hand inspector: content, size, color, alignment, bold, "When text doesn't fit", and numeric Left/Top/Width/Height in inches or mm from the **top-left of the trimmed card or label**. | Studio converts top-left to the engine's lower-left origin and to points on export. |
 | Bind data | Load a CSV (first row = headings). Field chips insert `{{field}}` into the selected text at the cursor, or create a new text box when nothing is selected. | `fields[]` (cards); collection field `labels` (labels). |
 | Preview records | Record bar under the canvas: previous/next, a dot per record (red = error), and *Show data* / *Show field names*. Labels add a *Sheet* view that places every record on the stock. | Same resolution rules as `{{field}}` substitution. |
-| Validate | 300 ms after each edit the editor sends the job to the Studio server, which runs it through `print_forge_application::render` as a dry run (the same pipeline as `print-forge render`): it validates the template and every record, lays each record out, and runs PDF preflight (print-ready for cards). The *Checks* drawer shows the results in plain language with fix buttons (*Shrink text to fit*, *Edit record*, *Allow empty*, *Move inside*, *Move into safe area*, *Make square*), plus Studio-only checks (safe area, empty text, small QR codes, unknown fields, required fields inside labels). | Engine `validate` diagnostics (`element.outside_bleed`, `dataset.empty_required_field`, `qr_code.not_square`, …) and layout failures such as text overflow, mapped back to the element and record. |
+| Validate | 300 ms after each edit the editor sends the job to the Studio server, which runs it through `print_forge_application::render` as a dry run (the same pipeline as `print-forge render`): it validates the template and every record, lays each record out, and runs PDF preflight (print-ready for cards). The *Checks* drawer shows the results in plain language with fix buttons (*Shrink text to fit*, *Edit record*, *Allow empty*, *Move inside*, *Move into safe area*, *Make square*), plus Studio-only checks (safe area, empty text, small QR codes, unknown fields). | Engine `validate` diagnostics (`element.outside_bleed`, `dataset.empty_required_field`, `qr_code.not_square`, …) and layout failures such as text overflow, mapped back to the element and record. |
 | Edit data | Values for the current record are editable in the Data tab; edits affect export only, never the source file. | Exported CSV / JSON dataset. |
 | Save | Explicit *Save* (⌘S) with an *Unsaved changes* indicator and a leave-page guard. Projects are stored by the Studio server and listed on the start screen. Undo/redo (⌘Z / ⇧⌘Z) covers every edit. | — |
 | Export | *Export PDF* shows a blocking list of errors **or** the export options (print-ready; all cards or only the current record). *Create PDF* has the engine render the file and shows it as a proof before *Download PDF*. Developers can download the template and dataset and see the equivalent CLI command. | `POST /api/render`, equivalent to `print-forge render … [--print-ready]`. |
@@ -58,8 +58,6 @@ On 2026-12-03 the editor was exercised end to end against the Studio server:
   breaking. Overflow errors come from the engine, so the Checks drawer is
   authoritative, but a borderline label may look as though it fits on the
   canvas while the engine reports overflow (or the reverse).
-- For labels the engine reports which label overflowed but not which element;
-  Studio guesses the element by measuring text in the browser.
 - One user at a time: the server has no accounts and no conflict handling.
 - Images, SVG logos, barcodes, tables, stacks, multi-page layouts, element
   locking beyond position, and import of existing templates are out of scope.

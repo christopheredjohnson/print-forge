@@ -1,6 +1,6 @@
 /** Conversion from the Studio model to a Print Forge template and dataset. */
 import { geometry } from "./geometry";
-import { recordObject, usedFields } from "./project";
+import { recordObject, requiredFields } from "./project";
 import { toCsv } from "./csv";
 import { round } from "./units";
 import type { Project, StudioElement } from "./types";
@@ -19,11 +19,11 @@ const points = (value: number): Json => ({ value: round(value, 3), unit: "points
 const hex = (color: string) => color.toUpperCase();
 
 /** Convert one element. Studio is top-left/y-down; Print Forge is lower-left/y-up
- * within a frame of height `frameH`. `dx`/`dy` offset the element inside that frame. */
-export function exportElement(el: StudioElement, frameH: number, dx = 0, dy = 0): TemplateJson {
+ * within a frame (the card, or one label) of height `frameH`. */
+export function exportElement(el: StudioElement, frameH: number): TemplateJson {
   const position = (h: number): Json => ({
-    x: inches(el.x + dx),
-    y: inches(frameH - (el.y + dy) - h),
+    x: inches(el.x),
+    y: inches(frameH - el.y - h),
     width: inches(el.w),
     height: inches(h),
   });
@@ -49,8 +49,8 @@ export function exportElement(el: StudioElement, frameH: number, dx = 0, dy = 0)
       return out;
     }
     case "line": {
-      const y = frameH - (el.y + dy);
-      return { type: "line", x1: inches(el.x + dx), y1: inches(y), x2: inches(el.x + dx + el.w), y2: inches(y), width: points(el.stroke), color: hex(el.color) };
+      const y = frameH - el.y;
+      return { type: "line", x1: inches(el.x), y1: inches(y), x2: inches(el.x + el.w), y2: inches(y), width: points(el.stroke), color: hex(el.color) };
     }
     case "qr":
       return { type: "qr_code", position: position(el.h), value: el.value, error_correction: "medium", color: hex(el.color), background: "#FFFFFF" };
@@ -63,51 +63,44 @@ export function buildTemplate(project: Project): TemplateJson {
   if (project.elements.some((e) => e.type === "text" && e.bold)) font.bold = FONT_BOLD;
   const metadata = { title: project.name, author: "Print Forge Studio" };
 
+  const required = new Set(requiredFields(project));
+  const fields = (project.data?.columns ?? []).map((name) => ({ name, field_type: "text", required: required.has(name) }));
   if (project.kind === "card") {
-    const used = usedFields(project);
     return {
       schema_version: 1,
       name: project.name,
       document: { width: inches(g.w), height: inches(g.h), bleed: inches(g.bleed), metadata },
-      fields: (project.data?.columns ?? []).map((name) => ({
-        name,
-        field_type: "text",
-        required: used.has(name) && !project.optional.includes(name),
-      })),
+      fields,
       fonts: [font],
       pages: [{ elements: project.elements.map((e) => exportElement(e, g.h)) }],
     };
   }
 
-  // Labels: a grid repeater over the `labels` collection. The repeater steps by
-  // the template's own size and has no gutter, so each slot is label + gutter,
-  // with half the horizontal gutter on each side so the last column fits.
+  // Labels: a grid repeater over the `labels` collection. Each item declares the
+  // data columns as fields, so the engine checks required values per label, and
+  // the stock's gutters become the repeater's gap_x / gap_y.
   const s = g.stock!;
-  const slotW = s.w + s.gapX;
-  const slotH = s.h + s.gapY;
-  const half = s.gapX / 2;
+  const labels: TemplateJson = { name: "labels", field_type: "collection", required: true };
+  if (fields.length) labels.fields = fields;
+  const repeater: TemplateJson = {
+    type: "repeater",
+    source: "labels",
+    layout: "grid",
+    template: {
+      type: "group",
+      position: { x: inches(s.left), y: inches(s.pageH - s.top - s.h), width: inches(s.w), height: inches(s.h) },
+      children: project.elements.map((e) => exportElement(e, s.h)),
+    },
+  };
+  if (s.gapX > 0) repeater.gap_x = inches(s.gapX);
+  if (s.gapY > 0) repeater.gap_y = inches(s.gapY);
   return {
     schema_version: 1,
     name: project.name,
     document: { width: inches(s.pageW), height: inches(s.pageH), metadata },
-    fields: [{ name: "labels", field_type: "collection", required: true }],
+    fields: [labels],
     fonts: [font],
-    pages: [
-      {
-        elements: [
-          {
-            type: "repeater",
-            source: "labels",
-            layout: "grid",
-            template: {
-              type: "group",
-              position: { x: inches(s.left - half), y: inches(s.pageH - s.top - slotH), width: inches(slotW), height: inches(slotH) },
-              children: project.elements.map((e) => exportElement(e, slotH, half, s.gapY)),
-            },
-          },
-        ],
-      },
-    ],
+    pages: [{ elements: [repeater] }],
   };
 }
 

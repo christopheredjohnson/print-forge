@@ -151,6 +151,16 @@ async fn check_locates_overflow_inside_a_repeater_item() {
     let layout = &json_body(&body)["rows"][0]["layout"];
     assert_eq!(layout["code"], "text.overflow");
     assert_eq!(layout["item_index"], 2);
+    assert_eq!(layout["element_index"], 0);
+    assert_eq!(
+        layout["element_path"], "pages[0].elements[0].items[2].template.children[0]",
+        "the engine names the text element inside the label"
+    );
+    let message = layout["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("layout failed: text exceeds"),
+        "only the root cause is kept: {message}"
+    );
 }
 
 #[tokio::test]

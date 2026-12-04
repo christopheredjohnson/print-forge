@@ -68,7 +68,7 @@ describe("template export", () => {
     expect((buildTemplate(p).fields as { required: boolean }[])[1].required).toBe(false);
   });
 
-  it("lays labels out as a grid repeater whose slot includes the gutter", () => {
+  it("lays labels out as a grid repeater with the stock's gutters as gaps", () => {
     const p = createProject("label", "Labels", "ship10", false);
     p.elements = [text({ x: 0.1, y: 0.1, w: 3.8, h: 0.3 })];
     p.data = parseCsv("name\nAda\nGrace\n", "l.csv");
@@ -76,11 +76,16 @@ describe("template export", () => {
     expect(job.rows).toEqual([{ labels: [{ name: "Ada" }, { name: "Grace" }] }]);
     const repeater = (job.template.pages as { elements: Record<string, Record<string, unknown>>[] }[])[0].elements[0];
     const group = repeater.template as Record<string, Record<string, unknown>>;
-    // 4 in label + 3/16 in gutter, starting half a gutter left of the stock margin
-    expect(num(group.position.width)).toBeCloseTo(4.1875);
-    expect(num(group.position.x)).toBeCloseTo(0.0625);
-    // Two slots must fit across the 8.5 in page.
-    expect(num(group.position.x) + 2 * num(group.position.width)).toBeLessThanOrEqual(8.5);
+    // The group is one 4 in label at the stock margin; the 3/16 in gutter is the repeater's gap.
+    expect(num(group.position.width)).toBeCloseTo(4);
+    expect(num(group.position.x)).toBeCloseTo(0.15625);
+    expect(num(repeater.gap_x)).toBeCloseTo(0.1875);
+    expect(repeater.gap_y).toBeUndefined();
+    // Children are placed relative to the label itself.
+    const child = (group.children as unknown as Record<string, Record<string, unknown>>[])[0];
+    expect(num(child.position.x)).toBeCloseTo(0.1);
+    // Two labels and one gap fit across the 8.5 in page.
+    expect(num(group.position.x) + 2 * num(group.position.width) + num(repeater.gap_x)).toBeLessThanOrEqual(8.5);
   });
 
   it("renders only the selected records", () => {
@@ -118,14 +123,41 @@ describe("checks", () => {
     expect(issue).toMatchObject({ record: 0, message: "Print-ready check: Image is below 300 DPI." });
   });
 
-  it("checks required values inside label records, which the engine cannot see", () => {
+  it("declares label item fields so the engine checks each label's required values", () => {
     const p = createProject("label", "Labels", "addr30", false);
     p.elements = [text({ x: 0.1, y: 0.1, w: 2.4, h: 0.3, value: "{{name}} {{zip}}" })];
-    p.data = parseCsv("name,zip\nAda,123\nGrace,\n", "l.csv");
-    const empty = allIssues(p, null, null).filter((i) => i.code === "dataset.empty_required_field");
-    expect(empty.map((i) => i.record)).toEqual([1]);
-    p.optional = ["zip"];
-    expect(allIssues(p, null, null).some((i) => i.code === "dataset.empty_required_field")).toBe(false);
+    p.data = parseCsv("name,zip,notes\nAda,123,\nGrace,,\n", "l.csv");
+    p.optional = ["name"];
+    const fields = buildTemplate(p).fields as { name: string; fields: { name: string; required: boolean }[] }[];
+    expect(fields[0].name).toBe("labels");
+    expect(fields[0].fields).toEqual([
+      { name: "name", field_type: "text", required: false },
+      { name: "zip", field_type: "text", required: true },
+      { name: "notes", field_type: "text", required: false },
+    ]);
+
+    const response: CheckResponse = {
+      ok: false,
+      diagnostics: [],
+      rows: [{ row_index: 0, diagnostics: [{ severity: "error", phase: "validation", code: "dataset.empty_required_field", path: "rows[0].labels[1].zip", row_index: 0, message: "required field 'zip' cannot be empty" }] }],
+    };
+    const empty = allIssues(p, p, response).find((i) => i.code === "dataset.empty_required_field")!;
+    expect(empty).toMatchObject({ record: 1, message: "“zip” is empty for record 2 (Grace)." });
+    expect(empty.fixes.map((f) => f.action.kind)).toEqual(["editRecord", "allowEmpty"]);
+  });
+
+  it("points label overflow at the element the engine names", () => {
+    const p = createProject("label", "Labels", "addr30", false);
+    p.elements = [text({ id: "name" }), text({ id: "address", y: 0.5, value: "{{address}}" })];
+    p.data = parseCsv("name,address\nAda,1 Short St\nGrace,A very long address\n", "l.csv");
+    const response: CheckResponse = {
+      ok: false,
+      diagnostics: [],
+      rows: [{ row_index: 0, diagnostics: [], layout: { code: "text.overflow", message: "layout failed: text exceeds its absolute bounds", element_path: "pages[0].elements[0].items[1].template.children[1]", element_index: 0, item_index: 1 } }],
+    };
+    const overflow = allIssues(p, p, response).find((i) => i.code === "text.overflow")!;
+    expect(overflow).toMatchObject({ record: 1, elementId: "address" });
+    expect(overflow.fixes.map((f) => f.action.kind)).toContain("shrink");
   });
 
   it("flags fields that are not in the data and text outside the safe area", () => {
