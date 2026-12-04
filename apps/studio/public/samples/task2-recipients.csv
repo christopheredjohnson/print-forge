@@ -1,0 +1,13 @@
+name,address,city,state,postal_code,order_id
+Ada Lovelace,12 Analytical Engine Way,London,LN,W1A 1AA,PF-10001
+Grace Hopper,44 Compiler Court,Arlington,VA,22201,PF-10002
+Katherine Johnson,101 Orbital Avenue,Hampton,VA,23666,PF-10003
+Margaret Hamilton,11 Apollo Lane,Cambridge,MA,02139,PF-10004
+Mary Jackson,8 Wind Tunnel Road,Hampton,VA,23666,PF-10005
+Dorothy Vaughan,32 Calculation Place,Newport News,VA,,PF-10006
+Radia Perlman,7 Spanning Tree Terrace,Redmond,WA,98052,PF-10007
+Annie Easley,55 Centaur Drive,Cleveland,OH,44135,PF-10008
+Evelyn Boyd Granville,"2400 Numerical Analysis Boulevard, Building C, Suite 1200, Attn: Receiving Dock 4",Washington,DC,20001,PF-10009
+Frances Allen,90 Optimization Road,New York,NY,10001,PF-10010
+Hedy Lamarr,3 Frequency Hop Street,Los Angeles,CA,90001,PF-10011
+Barbara Liskov,17 Substitution Square,Cambridge,MA,02139,PF-10012

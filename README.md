@@ -11,14 +11,17 @@ so additional renderers can be added without changing the project format.
 ## Workspace
 
 ```text
-apps/cli          Command-line entry point
+apps/cli           Command-line entry point
+apps/studio        Studio web editor (React + TypeScript, Vite)
+apps/studio-server Studio API server wrapping validation, layout and PDF
 crates/application Reusable render-job orchestration and typed outcomes
-crates/template   Serializable template schema
-crates/dataset    CSV and JSON dataset loading
-crates/engine     Renderer-neutral resolved document and draw commands
-crates/pdf        PDF renderer boundary and printpdf adapter home
-crates/validation Semantic validation and preflight diagnostics
-examples          Example templates and data
+crates/template    Serializable template schema
+crates/dataset     CSV and JSON dataset loading
+crates/engine      Renderer-neutral resolved document and draw commands
+crates/pdf         PDF renderer boundary and printpdf adapter home
+crates/validation  Semantic validation and preflight diagnostics
+docs/studio        Studio authoring research: personas, test plan, findings
+examples           Example templates and data
 ```
 
 ## CLI
@@ -325,6 +328,36 @@ dataset crate exposes `DatasetError`, `DatasetFormat`, `visit_path`,
 `visit_csv_reader`, and `visit_json_reader` for typed failures and bounded-memory
 row processing. Public error enums are non-exhaustive so new variants can be
 added compatibly.
+
+## Studio
+
+Studio is a browser editor for data-driven business cards and sheet labels.
+The editor (`apps/studio`) talks to `print-forge-studio`
+(`apps/studio-server`), which checks every record and renders PDFs with the
+same crates as the CLI and stores projects as JSON files.
+
+Run both for development (Node 18+), then open http://localhost:5173:
+
+```sh
+cargo run -p print-forge-studio-server
+```
+
+```sh
+cd apps/studio && npm install && npm run dev
+```
+
+Or build the editor and serve everything from one process on
+http://127.0.0.1:8787:
+
+```sh
+cd apps/studio && npm ci && npm run build && cd ../..
+cargo run --release -p print-forge-studio-server -- --static-dir apps/studio/dist
+```
+
+Server options: `--bind` (default `127.0.0.1:8787`), `--asset-dir` for fonts
+and images referenced by templates (default `examples`), and `--project-dir`
+(default `output/studio-projects`). Research and session material for the
+Studio MVP is in [docs/studio](docs/studio/README.md).
 
 ## Development
 
