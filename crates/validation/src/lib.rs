@@ -46,6 +46,41 @@ pub struct Diagnostic {
     pub element_path: Option<String>,
 }
 
+impl Diagnostic {
+    /// Creates an error diagnostic with no row, page, or element context, for
+    /// callers that add checks of their own to a [`ValidationReport`].
+    #[must_use]
+    pub fn error(code: &'static str, path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            severity: Severity::Error,
+            code,
+            path: path.into(),
+            message: message.into(),
+            row_index: None,
+            page_index: None,
+            element_path: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_row_index(mut self, row_index: usize) -> Self {
+        self.row_index = Some(row_index);
+        self
+    }
+
+    #[must_use]
+    pub fn with_page_index(mut self, page_index: usize) -> Self {
+        self.page_index = Some(page_index);
+        self
+    }
+
+    #[must_use]
+    pub fn with_element_path(mut self, element_path: impl Into<String>) -> Self {
+        self.element_path = Some(element_path.into());
+        self
+    }
+}
+
 impl fmt::Display for Diagnostic {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -131,6 +166,11 @@ impl ValidationReport {
     /// Appends diagnostics from another report while preserving their order.
     pub fn extend(&mut self, other: Self) {
         self.append(other);
+    }
+
+    /// Appends one diagnostic.
+    pub fn push(&mut self, diagnostic: Diagnostic) {
+        self.diagnostics.push(diagnostic);
     }
 }
 
@@ -466,10 +506,15 @@ const fn is_leap_year(year: i32) -> bool {
 }
 
 fn validate_fields(fields: &[Field], report: &mut ValidationReport) {
+    validate_field_list(fields, "fields", report);
+}
+
+fn validate_field_list(fields: &[Field], prefix: &str, report: &mut ValidationReport) {
     let mut names = HashSet::new();
 
     for (index, field) in fields.iter().enumerate() {
-        let path = format!("fields[{index}].name");
+        let field_path = format!("{prefix}[{index}]");
+        let path = format!("{field_path}.name");
         let name = field.name.trim();
 
         if name.is_empty() {
@@ -481,6 +526,21 @@ fn validate_fields(fields: &[Field], report: &mut ValidationReport) {
                 format!("field name '{}' is declared more than once", field.name),
             );
         }
+
+        if field.fields.is_empty() {
+            continue;
+        }
+        if field.field_type != FieldType::Collection {
+            report.error(
+                "field.item_fields_not_collection",
+                format!("{field_path}.fields"),
+                format!(
+                    "field '{}' declares item fields but is not a collection",
+                    field.name
+                ),
+            );
+        }
+        validate_field_list(&field.fields, &format!("{field_path}.fields"), report);
     }
 }
 
@@ -901,6 +961,18 @@ fn validate_element_contents(
                     "repeaters must be top-level page elements",
                 );
             }
+            validate_nonnegative_length(
+                repeater.gap_x,
+                format!("{path}.gap_x"),
+                "repeater horizontal gap",
+                report,
+            );
+            validate_nonnegative_length(
+                repeater.gap_y,
+                format!("{path}.gap_y"),
+                "repeater vertical gap",
+                report,
+            );
             if position_bounds(&repeater.template).is_none() {
                 report.error(
                     "repeater.missing_item_bounds",
@@ -1290,9 +1362,22 @@ fn validate_row_field(
     field: &Field,
     report: &mut ValidationReport,
 ) {
-    let path = format!("rows[{row_index}].{}", field.name);
-    let value = lookup_value(row, &field.name);
+    validate_field_value(
+        lookup_value(row, &field.name),
+        format!("rows[{row_index}].{}", field.name),
+        field,
+        report,
+    );
+}
 
+/// Validates one field value found at `path`, then each item of a
+/// collection against the collection's declared item fields.
+fn validate_field_value(
+    value: Option<&serde_json::Value>,
+    path: String,
+    field: &Field,
+    report: &mut ValidationReport,
+) {
     let Some(value) = value else {
         if field.required {
             report.error(
@@ -1325,6 +1410,36 @@ fn validate_row_field(
                 field_type_name(field.field_type)
             ),
         );
+        return;
+    }
+
+    if field.fields.is_empty() {
+        return;
+    }
+    let Some(items) = value.as_array() else {
+        return;
+    };
+    for (item_index, item) in items.iter().enumerate() {
+        let item_path = format!("{path}[{item_index}]");
+        let Some(item) = item.as_object() else {
+            report.error(
+                "dataset.invalid_collection_item",
+                item_path,
+                format!(
+                    "items of collection '{}' must be objects because it declares item fields",
+                    field.name
+                ),
+            );
+            continue;
+        };
+        for item_field in &field.fields {
+            validate_field_value(
+                lookup_object_value(item, &item_field.name),
+                format!("{item_path}.{}", item_field.name),
+                item_field,
+                report,
+            );
+        }
     }
 }
 

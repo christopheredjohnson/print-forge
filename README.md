@@ -42,12 +42,21 @@ Every command supports `--help`; the root command also supports `--version`.
 
 | Command | Usage | Purpose |
 | --- | --- | --- |
-| `validate` | `validate <TEMPLATE> [--dataset <DATASET>]` | Validate a JSON template and, optionally, every CSV or JSON dataset row. |
+| `validate` | `validate <TEMPLATE> [--dataset <DATASET>]` | Validate a JSON template and, optionally, every CSV or JSON dataset row, including laying each row out. |
 | `inspect-data` | `inspect-data <DATASET>` | Parse a CSV or JSON dataset and report its row count. |
 | `render` | `render <TEMPLATE> <DATASET> <OUTPUT> [OPTIONS]` | Render one combined PDF or one PDF per selected dataset row. |
 
 For `render`, `<OUTPUT>` is a PDF path in combined mode and a directory in
 separate mode.
+
+`validate --dataset` checks each row against the template's fields and data
+sources, then lays out every row that passes, without rendering a PDF. Layout
+failures that only the data reveals, such as an address too long for a label
+whose text uses `"overflow": "error"`, are reported with the row, the
+`text.overflow` or `layout.failed` code, and the innermost element path, such as
+`pages[0].elements[0].items[8].template.children[1]`. PDF preflight checks,
+such as image resolution and QR module size, still run only during `render`;
+use `render --dry-run` to check them without writing files.
 
 ### Render options
 
@@ -224,6 +233,34 @@ left to right before moving downward. When no more complete slots fit on the
 page, Print Forge creates a continuation page and repeats that template page's
 header and footer.
 
+Optional `gap_x` and `gap_y` lengths, such as `{ "value": 0.125, "unit":
+"inches" }`, add space between adjacent slots for label stock with gutters.
+`gap_x` applies between columns in `horizontal` and `grid` layouts, and `gap_y`
+between rows in `vertical` and `grid` layouts. Both default to zero and must be
+nonnegative. A gap is only placed between slots, so the last column or row only
+needs its own width or height to fit on the page.
+
+A template's optional `fields` list declares the dataset values it expects.
+Each field has a dotted `name`, a `field_type` (`text`, `number`, `image`,
+`boolean`, or `collection`), and an optional `required` flag. `validate
+--dataset` and `render` report missing or empty required values at paths such as
+`rows[0].customer.name`. A `collection` field can declare the fields of each of
+its items in its own `fields` list, using names relative to the item:
+
+```json
+{
+  "name": "labels",
+  "field_type": "collection",
+  "required": true,
+  "fields": [{ "name": "postal_code", "field_type": "text", "required": true }]
+}
+```
+
+Every item is then checked, and an empty postal code in the sixth label is
+reported as `dataset.empty_required_field` at `rows[0].labels[5].postal_code`.
+Items must be objects when item fields are declared. Collections without item
+fields accept any array, as before.
+
 Object fields in the current item are available directly, such as `{{name}}`.
 The same value is always available under `{{item.name}}`, `{{index}}` is the
 one-based item number, and original job data remains available under paths such
@@ -268,6 +305,19 @@ filesystem output, and `AssetSource::Bundled` accepts asset bytes without
 requiring caller-managed paths. `render_with_progress` reports typed progress events while
 `RenderOutcome`, `JobSummary`, `RecordSummary`, `JobDiagnostic`, and `JobError`
 preserve machine-readable status and row/page/element context.
+
+A `JobDiagnostic` carries a stable `code`, its `phase`, and, when known, the
+zero-based `row_index` and `page_index`, the `element_path`, and the
+`innermost_element_path`. For layout failures, `element_path` names the
+top-level page element and `innermost_element_path` names the nested element
+that failed inside a group, stack, or repeater item, such as
+`pages[0].elements[0].items[8].template.children[1]`. For other phases both
+fields hold the same path. Text that does not fit its bounds under its
+`overflow` policy uses the `text.overflow` code; other layout failures use
+`layout.failed`. `LayoutError::innermost_element_path()` and
+`LayoutError::root_cause()` expose the same information to engine callers.
+`validate_job_with_layout` runs the same validation and per-row layout as
+`validate --dataset` and returns a `ValidationReport`.
 
 The renderer-neutral `LayoutEngine` trait accepts `LayoutOptions`, and the
 `DocumentRenderer` trait returns the stable `PdfResult`/`PdfError` boundary.

@@ -6,9 +6,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+use print_forge_application::{AssetSource, DatasetSource, validate_job_with_layout};
 use print_forge_dataset::Dataset;
 use print_forge_template::Template;
-use print_forge_validation::{Diagnostic, ValidationReport, validate_job, validate_template};
+use print_forge_validation::{Diagnostic, ValidationReport, validate_template};
 use serde::Serialize;
 
 mod job;
@@ -51,7 +52,7 @@ enum Command {
     /// Parse and semantically validate a template and optional dataset.
     Validate {
         template: PathBuf,
-        /// Also validate template fields against every dataset row.
+        /// Also validate every dataset row and check that it lays out.
         #[arg(long)]
         dataset: Option<PathBuf>,
     },
@@ -155,7 +156,11 @@ fn validate_inputs(path: &Path, dataset_path: Option<&Path>, output: OutputOptio
     let element_count: usize = template.pages.iter().map(|page| page.elements.len()).sum();
     let report = if let Some(dataset_path) = dataset_path {
         let dataset = load_dataset(dataset_path)?;
-        validate_job(&template, &dataset)
+        validate_job_with_layout(
+            &template,
+            DatasetSource::InMemory(&dataset),
+            &AssetSource::Directory(path.parent().unwrap_or_else(|| Path::new(".")).to_owned()),
+        )?
     } else {
         validate_template(&template)
     };

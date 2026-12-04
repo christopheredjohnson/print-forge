@@ -271,6 +271,10 @@ pub struct Field {
     pub field_type: FieldType,
     #[serde(default)]
     pub required: bool,
+    /// Fields of each item in a `collection` field, validated per item.
+    /// Names are dotted paths within the item. Only valid on collections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<Field>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -603,6 +607,14 @@ pub struct RepeaterElement {
     pub source: String,
     #[serde(default)]
     pub layout: RepeatLayout,
+    /// Horizontal space between adjacent item slots. Used by `horizontal` and
+    /// `grid` layouts; defaults to zero.
+    #[serde(default = "zero_length", skip_serializing_if = "is_zero_length")]
+    pub gap_x: Length,
+    /// Vertical space between adjacent item slots. Used by `vertical` and
+    /// `grid` layouts; defaults to zero.
+    #[serde(default = "zero_length", skip_serializing_if = "is_zero_length")]
+    pub gap_y: Length,
     pub template: Box<Element>,
 }
 
@@ -633,6 +645,10 @@ const fn default_barcode_quiet_zone() -> u8 {
 
 const fn zero_length() -> Length {
     Length::points(0.0)
+}
+
+fn is_zero_length(length: &Length) -> bool {
+    length.value == 0.0
 }
 
 const fn default_orphans() -> usize {
@@ -763,6 +779,54 @@ mod tests {
         unsupported["pages"][0]["elements"][0]["merged_cells"] = serde_json::json!([]);
         let error = serde_json::from_value::<Template>(unsupported).unwrap_err();
         assert!(error.to_string().contains("unknown field `merged_cells`"));
+    }
+
+    #[test]
+    fn repeater_gaps_default_to_zero_and_round_trip() {
+        let source = r##"{
+          "name": "Labels",
+          "document": {
+            "width": { "value": 200, "unit": "points" },
+            "height": { "value": 200, "unit": "points" }
+          },
+          "pages": [{ "elements": [{
+            "type": "repeater",
+            "source": "labels",
+            "layout": "grid",
+            "template": {
+              "type": "rectangle",
+              "position": {
+                "x": { "value": 0, "unit": "points" },
+                "y": { "value": 100, "unit": "points" },
+                "width": { "value": 50, "unit": "points" },
+                "height": { "value": 50, "unit": "points" }
+              }
+            }
+          }] }]
+        }"##;
+        let template: Template = serde_json::from_str(source).unwrap();
+        let Element::Repeater(repeater) = &template.pages[0].elements[0] else {
+            panic!("expected repeater");
+        };
+        assert_eq!(repeater.gap_x, Length::points(0.0));
+        assert_eq!(repeater.gap_y, Length::points(0.0));
+        let serialized = serde_json::to_value(&template).unwrap();
+        let element = &serialized["pages"][0]["elements"][0];
+        assert!(element.get("gap_x").is_none());
+        assert!(element.get("gap_y").is_none());
+
+        let mut with_gaps = serialized.clone();
+        with_gaps["pages"][0]["elements"][0]["gap_x"] =
+            serde_json::json!({ "value": 3.5, "unit": "millimeters" });
+        with_gaps["pages"][0]["elements"][0]["gap_y"] =
+            serde_json::json!({ "value": 0.125, "unit": "inches" });
+        let template: Template = serde_json::from_value(with_gaps.clone()).unwrap();
+        let Element::Repeater(repeater) = &template.pages[0].elements[0] else {
+            panic!("expected repeater");
+        };
+        assert_eq!(repeater.gap_x, Length::millimeters(3.5));
+        assert_eq!(repeater.gap_y, Length::inches(0.125));
+        assert_eq!(serde_json::to_value(&template).unwrap(), with_gaps);
     }
 
     #[test]

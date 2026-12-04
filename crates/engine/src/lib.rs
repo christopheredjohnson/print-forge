@@ -457,82 +457,82 @@ fn layout_group(
     let mut commands = Vec::new();
     for (index, child) in group.children.iter().enumerate() {
         let child_path = format!("{source_path}.children[{index}]");
-        let child_commands = match child {
-            Element::Group(nested) => {
-                let bounds = nested
-                    .position
-                    .as_ref()
-                    .map(|position| translate_bounds(resolve_bounds(position), group_bounds))
-                    .unwrap_or(group_bounds);
-                layout_group(
-                    nested,
-                    Some(bounds),
-                    &child_path,
-                    template,
-                    data,
-                    options,
-                )
-            }
-            Element::Stack(stack) => {
-                let bounds = stack
-                    .position
-                    .as_ref()
-                    .map(|position| translate_bounds(resolve_bounds(position), group_bounds))
-                    .ok_or_else(|| missing_position("stack"))?;
-                layout_stack_in_bounds(
-                    stack,
-                    bounds,
-                    &child_path,
-                    template,
-                    data,
-                    options,
-                )
-            }
-            Element::Line(line) => Ok(vec![ResolvedCommand {
-                source_path: child_path.clone(),
-                command: DrawCommand::Line(LineCommand {
-                    start: Point {
-                        x: group_bounds.x + line.x1.to_points(),
-                        y: group_bounds.y + line.y1.to_points(),
-                    },
-                    end: Point {
-                        x: group_bounds.x + line.x2.to_points(),
-                        y: group_bounds.y + line.y2.to_points(),
-                    },
-                    width_pt: line.width.to_points(),
-                    color: resolve_color(&line.color)?,
-                    dash: resolve_dash(line.dash),
-                }),
-            }]),
-            Element::Table(_) => Err(ElementLayoutError::InvalidLayout(
-                "MVP tables must be positioned top-level page elements".to_owned(),
-            )),
-            Element::Repeater(_) => Err(ElementLayoutError::InvalidLayout(
-                "nested repeaters are not supported; use a dotted source path for nested JSON arrays"
-                    .to_owned(),
-            )),
-            Element::PageBreak => Err(ElementLayoutError::InvalidLayout(
-                "page breaks are not allowed inside groups".to_owned(),
-            )),
-            _ => {
-                let bounds = element_bounds(child)
-                    .map(|position| translate_bounds(resolve_bounds(position), group_bounds))
-                    .ok_or_else(|| {
-                        ElementLayoutError::InvalidLayout(
-                            "group children require a position".to_owned(),
-                        )
-                    })?;
-                Ok(vec![ResolvedCommand {
-                    source_path: child_path.clone(),
-                    command: layout_element_at(child, Some(bounds), template, data, options)?,
-                }])
-            }
-        }
-        .map_err(|source| nested_layout_error(&child_path, source))?;
+        let child_commands =
+            layout_group_child(child, group_bounds, &child_path, template, data, options)
+                .map_err(|source| nested_layout_error(&child_path, source))?;
         commands.extend(child_commands);
     }
 
     Ok(commands)
+}
+
+/// Lays out one group child. Every failure is returned rather than
+/// propagated past the caller, so the caller can attach the child's path.
+fn layout_group_child(
+    child: &Element,
+    group_bounds: Rect,
+    child_path: &str,
+    template: &Template,
+    data: &DataRow,
+    options: &LayoutOptions,
+) -> Result<Vec<ResolvedCommand>, ElementLayoutError> {
+    match child {
+        Element::Group(nested) => {
+            let bounds = nested
+                .position
+                .as_ref()
+                .map(|position| translate_bounds(resolve_bounds(position), group_bounds))
+                .unwrap_or(group_bounds);
+            layout_group(nested, Some(bounds), child_path, template, data, options)
+        }
+        Element::Stack(stack) => {
+            let bounds = stack
+                .position
+                .as_ref()
+                .map(|position| translate_bounds(resolve_bounds(position), group_bounds))
+                .ok_or_else(|| missing_position("stack"))?;
+            layout_stack_in_bounds(stack, bounds, child_path, template, data, options)
+        }
+        Element::Line(line) => Ok(vec![ResolvedCommand {
+            source_path: child_path.to_owned(),
+            command: DrawCommand::Line(LineCommand {
+                start: Point {
+                    x: group_bounds.x + line.x1.to_points(),
+                    y: group_bounds.y + line.y1.to_points(),
+                },
+                end: Point {
+                    x: group_bounds.x + line.x2.to_points(),
+                    y: group_bounds.y + line.y2.to_points(),
+                },
+                width_pt: line.width.to_points(),
+                color: resolve_color(&line.color)?,
+                dash: resolve_dash(line.dash),
+            }),
+        }]),
+        Element::Table(_) => Err(ElementLayoutError::InvalidLayout(
+            "MVP tables must be positioned top-level page elements".to_owned(),
+        )),
+        Element::Repeater(_) => Err(ElementLayoutError::InvalidLayout(
+            "nested repeaters are not supported; use a dotted source path for nested JSON arrays"
+                .to_owned(),
+        )),
+        Element::PageBreak => Err(ElementLayoutError::InvalidLayout(
+            "page breaks are not allowed inside groups".to_owned(),
+        )),
+        _ => {
+            let bounds = element_bounds(child)
+                .map(|position| translate_bounds(resolve_bounds(position), group_bounds))
+                .ok_or_else(|| {
+                    ElementLayoutError::InvalidLayout(
+                        "group children require a position".to_owned(),
+                    )
+                })?;
+            Ok(vec![ResolvedCommand {
+                source_path: child_path.to_owned(),
+                command: layout_element_at(child, Some(bounds), template, data, options)?,
+            }])
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -573,8 +573,20 @@ fn layout_repeater(
         ));
     }
 
-    let columns = ((page_width - start.x) / start.width).floor() as usize;
-    let rows = ((start.y + start.height) / start.height).floor() as usize;
+    let gap_x = repeater.gap_x.to_points();
+    let gap_y = repeater.gap_y.to_points();
+    if !gap_x.is_finite() || !gap_y.is_finite() || gap_x < 0.0 || gap_y < 0.0 {
+        return Err(ElementLayoutError::InvalidLayout(
+            "repeater gaps must be nonnegative and finite".to_owned(),
+        ));
+    }
+    let step_x = start.width + gap_x;
+    let step_y = start.height + gap_y;
+
+    // The first slot fits, so count how many further steps keep an item's far
+    // edge on the page. No gap is required after the last column or row.
+    let columns = additional_slots(page_width - start.x - start.width, step_x) + 1;
+    let rows = additional_slots(start.y, step_y) + 1;
     let (columns, rows) = match repeater.layout {
         RepeatLayout::Vertical => (1, rows),
         RepeatLayout::Horizontal => (columns, 1),
@@ -599,8 +611,8 @@ fn layout_repeater(
         let column = slot % columns;
         let row = slot / columns;
         let bounds = Rect {
-            x: start.x + column as f32 * start.width,
-            y: start.y - row as f32 * start.height,
+            x: start.x + column as f32 * step_x,
+            y: start.y - row as f32 * step_y,
             width: start.width,
             height: start.height,
         };
@@ -620,6 +632,13 @@ fn layout_repeater(
     }
 
     Ok(pages)
+}
+
+/// Number of whole `step`s that fit in `remaining` points, allowing the same
+/// 0.01pt tolerance used for the first slot so unit conversions such as
+/// millimeter label stock do not drop a final column or row.
+fn additional_slots(remaining: f32, step: f32) -> usize {
+    ((remaining + 0.01).max(0.0) / step).floor() as usize
 }
 
 fn layout_repeated_element(
@@ -773,7 +792,8 @@ fn paginate_vertical_stack(
             template,
             data,
             options,
-        )?;
+        )
+        .map_err(|source| nested_layout_error(&child_path, source))?;
         ensure_measured_size_fits(size, constraints, &child_path)?;
         let required = size.height + if items_on_page == 0 { 0.0 } else { gap };
         let remaining = cursor_top - content.y;
@@ -805,7 +825,8 @@ fn paginate_vertical_stack(
             height: size.height,
         };
         let mut commands =
-            layout_flow_element(child, child_bounds, &child_path, template, data, options)?;
+            layout_flow_element(child, child_bounds, &child_path, template, data, options)
+                .map_err(|source| nested_layout_error(&child_path, source))?;
         pages.last_mut().expect("page exists").append(&mut commands);
         cursor_top -= size.height;
         items_on_page += 1;
@@ -848,7 +869,8 @@ fn layout_stack_in_bounds(
                     template,
                     data,
                     options,
-                )?;
+                )
+                .map_err(|source| nested_layout_error(&child_path, source))?;
                 ensure_measured_size_fits(size, constraints, &child_path)?;
                 if index > 0 {
                     cursor_top -= gap;
@@ -864,14 +886,10 @@ fn layout_stack_in_bounds(
                     width: size.width,
                     height: size.height,
                 };
-                commands.extend(layout_flow_element(
-                    child,
-                    child_bounds,
-                    &child_path,
-                    template,
-                    data,
-                    options,
-                )?);
+                commands.extend(
+                    layout_flow_element(child, child_bounds, &child_path, template, data, options)
+                        .map_err(|source| nested_layout_error(&child_path, source))?,
+                );
                 cursor_top -= size.height;
             }
         }
@@ -898,7 +916,8 @@ fn layout_stack_in_bounds(
                     template,
                     data,
                     options,
-                )?;
+                )
+                .map_err(|source| nested_layout_error(&child_path, source))?;
                 ensure_measured_size_fits(size, constraints, &child_path)?;
                 let child_bounds = Rect {
                     x: cursor_x,
@@ -906,14 +925,10 @@ fn layout_stack_in_bounds(
                     width: size.width,
                     height: size.height,
                 };
-                commands.extend(layout_flow_element(
-                    child,
-                    child_bounds,
-                    &child_path,
-                    template,
-                    data,
-                    options,
-                )?);
+                commands.extend(
+                    layout_flow_element(child, child_bounds, &child_path, template, data, options)
+                        .map_err(|source| nested_layout_error(&child_path, source))?,
+                );
                 cursor_x += size.width;
             }
         }
@@ -2056,7 +2071,7 @@ fn layout_text(
             break (wrapped, line_height);
         }
         if font_size <= minimum + f32::EPSILON {
-            return Err(ElementLayoutError::InvalidLayout(format!(
+            return Err(ElementLayoutError::TextOverflow(format!(
                 "text does not fit after shrinking to {minimum:.2}pt"
             )));
         }
@@ -2064,7 +2079,7 @@ fn layout_text(
     };
 
     if overflow == TextOverflow::Error && !text_fits(&wrapped, bounds, line_height) {
-        return Err(ElementLayoutError::InvalidLayout(
+        return Err(ElementLayoutError::TextOverflow(
             "text exceeds its absolute bounds; use overflow clip or shrink".to_owned(),
         ));
     }
@@ -2408,6 +2423,9 @@ pub enum ElementLayoutError {
     InvalidTemplate(String),
     #[error("layout failed: {0}")]
     InvalidLayout(String),
+    /// Text did not fit its bounds under its `overflow` policy.
+    #[error("layout failed: {0}")]
+    TextOverflow(String),
     #[error("layout feature is not implemented: {0}")]
     UnsupportedFeature(String),
     #[error("element {element_path}: {source}")]
@@ -2416,6 +2434,65 @@ pub enum ElementLayoutError {
         #[source]
         source: Box<ElementLayoutError>,
     },
+}
+
+impl LayoutError {
+    /// Path of the innermost template element that failed, such as
+    /// `pages[0].elements[0].items[8].template.children[1]` for a child of a
+    /// repeated group. Equals the top-level `element_path` when the failure is
+    /// not nested, and is `None` for document-level failures.
+    #[must_use]
+    pub fn innermost_element_path(&self) -> Option<&str> {
+        match self {
+            Self::Element {
+                element_path,
+                source,
+                ..
+            } => Some(
+                source
+                    .innermost_element_path()
+                    .unwrap_or(element_path.as_str()),
+            ),
+            Self::Document { .. } => None,
+        }
+    }
+
+    /// The underlying element failure with every `Nested` layer removed.
+    #[must_use]
+    pub fn root_cause(&self) -> Option<&ElementLayoutError> {
+        match self {
+            Self::Element { source, .. } => Some(source.root_cause()),
+            Self::Document { .. } => None,
+        }
+    }
+}
+
+impl ElementLayoutError {
+    /// Path named by the deepest `Nested` layer, if this error is nested.
+    #[must_use]
+    pub fn innermost_element_path(&self) -> Option<&str> {
+        let mut path = None;
+        let mut error = self;
+        while let Self::Nested {
+            element_path,
+            source,
+        } = error
+        {
+            path = Some(element_path.as_str());
+            error = source;
+        }
+        path
+    }
+
+    /// This error with every `Nested` layer removed.
+    #[must_use]
+    pub fn root_cause(&self) -> &Self {
+        let mut error = self;
+        while let Self::Nested { source, .. } = error {
+            error = source;
+        }
+        error
+    }
 }
 
 #[cfg(test)]
@@ -3150,6 +3227,296 @@ mod tests {
             };
             assert_eq!((second.bounds.x, second.bounds.y), expected_second);
         }
+    }
+
+    fn gap_repeater(layout: &str, width: &str, height: &str, gaps: &str, slot: &str) -> Template {
+        serde_json::from_str(&format!(
+            r##"{{
+              "name": "Gapped {layout} repeater",
+              "document": {{ "width": {width}, "height": {height} }},
+              "pages": [{{ "elements": [{{
+                "type": "repeater",
+                "source": "items",
+                "layout": "{layout}",
+                {gaps}
+                "template": {{
+                  "type": "rectangle",
+                  "position": {slot},
+                  "fill": "#000000"
+                }}
+              }}] }}]
+            }}"##
+        ))
+        .unwrap()
+    }
+
+    fn rectangles_by_page(document: &super::ResolvedDocument) -> Vec<Vec<Rect>> {
+        document
+            .pages
+            .iter()
+            .map(|page| {
+                page.commands
+                    .iter()
+                    .filter_map(|command| match &command.command {
+                        DrawCommand::Rectangle(rectangle) => Some(rectangle.bounds),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn repeater_gaps_space_grid_slots_and_keep_the_last_column_and_row_on_the_page() {
+        let points = |value: f32| format!(r#"{{ "value": {value}, "unit": "points" }}"#);
+        let slot = format!(
+            r#"{{ "x": {}, "y": {}, "width": {}, "height": {} }}"#,
+            points(5.0),
+            points(70.0),
+            points(30.0),
+            points(30.0)
+        );
+        let gaps = format!(r#""gap_x": {}, "gap_y": {},"#, points(5.0), points(5.0));
+        let template = gap_repeater("grid", &points(105.0), &points(105.0), &gaps, &slot);
+        let data: DataRow =
+            serde_json::from_value(json!({ "items": (0..10).collect::<Vec<_>>() })).unwrap();
+
+        let document = BasicLayoutEngine.layout(&template, &data).unwrap();
+        let pages = rectangles_by_page(&document);
+        // 3 x 3 slots fit exactly: the trailing gap after the last column and
+        // row is not required to be on the page.
+        assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [9, 1]);
+        let origins = pages[0]
+            .iter()
+            .map(|bounds| (bounds.x, bounds.y))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            origins,
+            [
+                (5.0, 70.0),
+                (40.0, 70.0),
+                (75.0, 70.0),
+                (5.0, 35.0),
+                (40.0, 35.0),
+                (75.0, 35.0),
+                (5.0, 0.0),
+                (40.0, 0.0),
+                (75.0, 0.0),
+            ]
+        );
+        assert!(
+            pages[0]
+                .iter()
+                .all(|bounds| bounds.x + bounds.width <= 105.0 && bounds.y >= 0.0)
+        );
+        assert_eq!((pages[1][0].x, pages[1][0].y), (5.0, 70.0));
+
+        // One more point of gap leaves no room for a third column or row.
+        let gaps = format!(r#""gap_x": {}, "gap_y": {},"#, points(6.0), points(6.0));
+        let template = gap_repeater("grid", &points(105.0), &points(105.0), &gaps, &slot);
+        let document = BasicLayoutEngine.layout(&template, &data).unwrap();
+        let pages = rectangles_by_page(&document);
+        assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [4, 4, 2]);
+        assert_eq!((pages[0][1].x, pages[0][2].y), (41.0, 34.0));
+    }
+
+    #[test]
+    fn repeater_gaps_apply_along_horizontal_and_vertical_layouts() {
+        let points = |value: f32| format!(r#"{{ "value": {value}, "unit": "points" }}"#);
+        let slot = format!(
+            r#"{{ "x": {}, "y": {}, "width": {}, "height": {} }}"#,
+            points(10.0),
+            points(60.0),
+            points(20.0),
+            points(20.0)
+        );
+        let gaps = format!(r#""gap_x": {}, "gap_y": {},"#, points(4.0), points(8.0));
+        let data: DataRow = serde_json::from_value(json!({ "items": [1, 2] })).unwrap();
+        for (layout, expected_second) in [("horizontal", (34.0, 60.0)), ("vertical", (10.0, 32.0))]
+        {
+            let template = gap_repeater(layout, &points(100.0), &points(100.0), &gaps, &slot);
+            let document = BasicLayoutEngine.layout(&template, &data).unwrap();
+            let pages = rectangles_by_page(&document);
+            assert_eq!((pages[0][1].x, pages[0][1].y), expected_second, "{layout}");
+        }
+    }
+
+    #[test]
+    fn repeater_slot_counts_tolerate_millimeter_rounding() {
+        // Three 70mm labels across A4 width fill it exactly.
+        let millimeters = |value: f32| format!(r#"{{ "value": {value}, "unit": "millimeters" }}"#);
+        let slot = format!(
+            r#"{{ "x": {}, "y": {}, "width": {}, "height": {} }}"#,
+            millimeters(0.0),
+            millimeters(260.0),
+            millimeters(70.0),
+            millimeters(37.0)
+        );
+        let template = gap_repeater(
+            "horizontal",
+            &millimeters(210.0),
+            &millimeters(297.0),
+            "",
+            &slot,
+        );
+        let data: DataRow = serde_json::from_value(json!({ "items": [1, 2, 3] })).unwrap();
+        let document = BasicLayoutEngine.layout(&template, &data).unwrap();
+        assert_eq!(document.pages.len(), 1);
+    }
+
+    #[test]
+    fn rejects_negative_repeater_gaps() {
+        let points = |value: f32| format!(r#"{{ "value": {value}, "unit": "points" }}"#);
+        let slot = format!(
+            r#"{{ "x": {}, "y": {}, "width": {}, "height": {} }}"#,
+            points(10.0),
+            points(60.0),
+            points(20.0),
+            points(20.0)
+        );
+        let gaps = format!(r#""gap_x": {},"#, points(-1.0));
+        let template = gap_repeater("grid", &points(100.0), &points(100.0), &gaps, &slot);
+        let data: DataRow = serde_json::from_value(json!({ "items": [1] })).unwrap();
+        let error = BasicLayoutEngine.layout(&template, &data).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("repeater gaps must be nonnegative and finite"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn nested_failures_expose_the_innermost_element_and_text_overflow_cause() {
+        let template: Template = serde_json::from_value(json!({
+            "name": "Labels",
+            "document": {
+                "width": { "value": 200, "unit": "points" },
+                "height": { "value": 200, "unit": "points" }
+            },
+            "pages": [{ "elements": [{
+                "type": "repeater",
+                "source": "labels",
+                "layout": "grid",
+                "template": {
+                    "type": "group",
+                    "position": {
+                        "x": { "value": 0, "unit": "points" },
+                        "y": { "value": 150, "unit": "points" },
+                        "width": { "value": 50, "unit": "points" },
+                        "height": { "value": 50, "unit": "points" }
+                    },
+                    "children": [
+                        {
+                            "type": "rectangle",
+                            "position": {
+                                "x": { "value": 0, "unit": "points" },
+                                "y": { "value": 0, "unit": "points" },
+                                "width": { "value": 50, "unit": "points" },
+                                "height": { "value": 50, "unit": "points" }
+                            }
+                        },
+                        {
+                            "type": "text",
+                            "position": {
+                                "x": { "value": 2, "unit": "points" },
+                                "y": { "value": 2, "unit": "points" },
+                                "width": { "value": 46, "unit": "points" },
+                                "height": { "value": 10, "unit": "points" }
+                            },
+                            "value": "{{address}}",
+                            "font_size": { "value": 8, "unit": "points" }
+                        }
+                    ]
+                }
+            }] }]
+        }))
+        .unwrap();
+        let mut labels = vec![json!({ "address": "1 Main" }); 10];
+        labels[8] = json!({ "address": "1234 Exceptionally Long Boulevard Northwest, Suite 5600" });
+        let data: DataRow = serde_json::from_value(json!({ "labels": labels })).unwrap();
+
+        let error = BasicLayoutEngine.layout(&template, &data).unwrap_err();
+        let LayoutError::Element { element_path, .. } = &error else {
+            panic!("expected element error");
+        };
+        assert_eq!(element_path, "pages[0].elements[0]");
+        assert_eq!(
+            error.innermost_element_path(),
+            Some("pages[0].elements[0].items[8].template.children[1]")
+        );
+        assert!(matches!(
+            error.root_cause(),
+            Some(ElementLayoutError::TextOverflow(_))
+        ));
+        assert!(
+            error
+                .to_string()
+                .contains("layout failed: text exceeds its absolute bounds")
+        );
+
+        // A stack child is located the same way.
+        let template: Template = serde_json::from_value(json!({
+            "name": "Stack",
+            "document": {
+                "width": { "value": 200, "unit": "points" },
+                "height": { "value": 200, "unit": "points" }
+            },
+            "pages": [{ "elements": [{
+                "type": "stack",
+                "position": {
+                    "x": { "value": 0, "unit": "points" },
+                    "y": { "value": 0, "unit": "points" },
+                    "width": { "value": 200, "unit": "points" },
+                    "height": { "value": 200, "unit": "points" }
+                },
+                "children": [{
+                    "type": "group",
+                    "position": {
+                        "x": { "value": 0, "unit": "points" },
+                        "y": { "value": 0, "unit": "points" },
+                        "width": { "value": 50, "unit": "points" },
+                        "height": { "value": 20, "unit": "points" }
+                    },
+                    "children": [{
+                        "type": "text",
+                        "position": {
+                            "x": { "value": 0, "unit": "points" },
+                            "y": { "value": 0, "unit": "points" },
+                            "width": { "value": 50, "unit": "points" },
+                            "height": { "value": 10, "unit": "points" }
+                        },
+                        "value": "{{missing}}",
+                        "font_size": { "value": 8, "unit": "points" }
+                    }]
+                }]
+            }] }]
+        }))
+        .unwrap();
+        let error = BasicLayoutEngine
+            .layout(&template, &DataRow::new())
+            .unwrap_err();
+        assert_eq!(
+            error.innermost_element_path(),
+            Some("pages[0].elements[0].children[0].children[0]")
+        );
+        assert!(matches!(
+            error.root_cause(),
+            Some(ElementLayoutError::MissingVariable(name)) if name == "missing"
+        ));
+    }
+
+    #[test]
+    fn unnested_failures_report_their_own_element_as_innermost() {
+        let template: Template = serde_json::from_str(TEMPLATE).unwrap();
+        let error = BasicLayoutEngine
+            .layout(&template, &DataRow::new())
+            .unwrap_err();
+        assert_eq!(error.innermost_element_path(), Some("pages[0].elements[0]"));
+        assert!(matches!(
+            error.root_cause(),
+            Some(ElementLayoutError::MissingVariable(_))
+        ));
     }
 
     #[test]
