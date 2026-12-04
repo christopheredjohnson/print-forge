@@ -304,9 +304,10 @@ fn starts_with_svg_root(text: &str) -> bool {
     })
 }
 
-/// Refuse SVG features that reach outside the file: entity declarations and
-/// `<image>` elements that link to another file instead of embedding a
-/// `data:` URI. The SVG parser would otherwise read local files at render time.
+/// Refuse SVG features that reach outside the file: entity declarations, and
+/// `href`s (on `<image>`, `<feImage>`, `<use>`, …) that name another file
+/// rather than a fragment of this one or an embedded `data:` URI. The SVG
+/// parser would otherwise read local files at render time.
 fn check_svg_content(text: &str) -> Result<(), ApiError> {
     if text.contains("<!ENTITY") {
         return Err(ApiError::bad_request(
@@ -316,25 +317,26 @@ fn check_svg_content(text: &str) -> Result<(), ApiError> {
     }
     let lower = text.to_ascii_lowercase();
     let mut rest = lower.as_str();
-    while let Some(start) = rest.find("image") {
-        let before = &rest[..start];
-        let tag_start = before.ends_with('<') || before.ends_with(':') && before.contains('<');
-        let after = &rest[start + "image".len()..];
-        let is_element = tag_start
-            && after.starts_with(|character: char| {
-                character.is_whitespace() || matches!(character, '>' | '/')
-            });
-        if is_element {
-            let tag = after.split_once('>').map_or(after, |(tag, _)| tag);
-            let embedded = tag.contains("href=\"data:") || tag.contains("href='data:");
-            if !embedded {
-                return Err(ApiError::bad_request(
-                    "upload.invalid_svg",
-                    "the SVG links to another image file; export it with images embedded",
-                ));
-            }
+    while let Some(start) = rest.find("href") {
+        rest = &rest[start + "href".len()..];
+        let Some(value) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let value = value.trim_start();
+        let value = value
+            .strip_prefix('"')
+            .or_else(|| value.strip_prefix('\''))
+            .unwrap_or(value)
+            .trim_start();
+        let inside = ["#", "data:", "http://", "https://"]
+            .iter()
+            .any(|prefix| value.starts_with(prefix));
+        if !inside {
+            return Err(ApiError::bad_request(
+                "upload.invalid_svg",
+                "the SVG links to another file; export it with images embedded",
+            ));
         }
-        rest = after;
     }
     Ok(())
 }
@@ -459,6 +461,15 @@ mod tests {
         assert!(check_svg_content("<svg><image href=\"/etc/passwd.png\"/></svg>").is_err());
         assert!(check_svg_content("<svg><IMAGE xlink:href=\"logo.png\"></IMAGE></svg>").is_err());
         assert!(check_svg_content("<svg><title>image of a logo</title></svg>").is_ok());
+        assert!(
+            check_svg_content("<svg><use href = '#mark'/><a href=\"https://x.test\"/></svg>")
+                .is_ok()
+        );
+        assert!(check_svg_content("<svg><feImage href=\"secret.png\"/></svg>").is_err());
+        assert!(
+            check_svg_content("<svg><image href=\"data:x\" xlink:href=\"/etc/x.png\"/></svg>")
+                .is_err()
+        );
         assert!(check_svg_content("<!ENTITY x \"y\"><svg/>").is_err());
     }
 
