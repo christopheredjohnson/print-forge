@@ -417,11 +417,7 @@ fn layout_problem(error: &LayoutError) -> LayoutProblem {
 
 fn layout_code(error: &ElementLayoutError) -> &'static str {
     match error {
-        ElementLayoutError::InvalidLayout(message)
-            if message.contains("text exceeds its absolute bounds") =>
-        {
-            "text.overflow"
-        }
+        ElementLayoutError::TextOverflow(_) => "text.overflow",
         ElementLayoutError::InvalidLayout(_) | ElementLayoutError::Nested { .. } => {
             "layout.invalid"
         }
