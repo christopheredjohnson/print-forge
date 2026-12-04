@@ -228,6 +228,27 @@ between rows in `vertical` and `grid` layouts. Both default to zero and must be
 nonnegative. A gap is only placed between slots, so the last column or row only
 needs its own width or height to fit on the page.
 
+A template's optional `fields` list declares the dataset values it expects.
+Each field has a dotted `name`, a `field_type` (`text`, `number`, `image`,
+`boolean`, or `collection`), and an optional `required` flag. `validate
+--dataset` and `render` report missing or empty required values at paths such as
+`rows[0].customer.name`. A `collection` field can declare the fields of each of
+its items in its own `fields` list, using names relative to the item:
+
+```json
+{
+  "name": "labels",
+  "field_type": "collection",
+  "required": true,
+  "fields": [{ "name": "postal_code", "field_type": "text", "required": true }]
+}
+```
+
+Every item is then checked, and an empty postal code in the sixth label is
+reported as `dataset.empty_required_field` at `rows[0].labels[5].postal_code`.
+Items must be objects when item fields are declared. Collections without item
+fields accept any array, as before.
+
 Object fields in the current item are available directly, such as `{{name}}`.
 The same value is always available under `{{item.name}}`, `{{index}}` is the
 one-based item number, and original job data remains available under paths such

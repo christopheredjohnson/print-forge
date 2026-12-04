@@ -275,3 +275,50 @@ fn specialty_preflight_errors_report_row_page_and_element() {
     assert!(errors.contains("QR code module size"));
     assert!(!pdf.exists());
 }
+
+#[test]
+fn validate_with_dataset_reports_collection_item_field_paths() {
+    let directory = TestDir::new("collection-item-field");
+    let template = directory.write(
+        "template.json",
+        r#"{
+          "name": "Labels",
+          "document": {
+            "width": { "value": 100, "unit": "points" },
+            "height": { "value": 100, "unit": "points" }
+          },
+          "fields": [{
+            "name": "labels",
+            "field_type": "collection",
+            "required": true,
+            "fields": [{ "name": "postal_code", "field_type": "text", "required": true }]
+          }],
+          "pages": [{ "elements": [] }]
+        }"#,
+    );
+    let dataset = directory.write(
+        "dataset.json",
+        r#"[{"labels":[{"postal_code":"10001"},{"postal_code":""}]}]"#,
+    );
+    let output = run(&[
+        "--json",
+        "validate",
+        template.to_str().unwrap(),
+        "--dataset",
+        dataset.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(3));
+
+    let output = run(&[
+        "validate",
+        template.to_str().unwrap(),
+        "--dataset",
+        dataset.to_str().unwrap(),
+    ]);
+    let errors = stderr(&output);
+    assert!(!output.status.success());
+    assert!(errors.contains(
+        "error[dataset.empty_required_field] rows[0].labels[1].postal_code: \
+         required field 'postal_code' cannot be empty"
+    ));
+}

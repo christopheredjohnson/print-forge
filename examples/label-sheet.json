@@ -11,7 +11,18 @@
   },
   "fields": [
     { "name": "batch", "field_type": "text", "required": true },
-    { "name": "recipients", "field_type": "collection", "required": true }
+    {
+      "name": "recipients",
+      "field_type": "collection",
+      "required": true,
+      "fields": [
+        { "name": "name", "field_type": "text", "required": true },
+        { "name": "address", "field_type": "text", "required": true },
+        { "name": "city", "field_type": "text", "required": true },
+        { "name": "state", "field_type": "text", "required": true },
+        { "name": "postal_code", "field_type": "text", "required": true }
+      ]
+    }
   ],
   "fonts": [
     {

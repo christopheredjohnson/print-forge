@@ -466,10 +466,15 @@ const fn is_leap_year(year: i32) -> bool {
 }
 
 fn validate_fields(fields: &[Field], report: &mut ValidationReport) {
+    validate_field_list(fields, "fields", report);
+}
+
+fn validate_field_list(fields: &[Field], prefix: &str, report: &mut ValidationReport) {
     let mut names = HashSet::new();
 
     for (index, field) in fields.iter().enumerate() {
-        let path = format!("fields[{index}].name");
+        let field_path = format!("{prefix}[{index}]");
+        let path = format!("{field_path}.name");
         let name = field.name.trim();
 
         if name.is_empty() {
@@ -481,6 +486,21 @@ fn validate_fields(fields: &[Field], report: &mut ValidationReport) {
                 format!("field name '{}' is declared more than once", field.name),
             );
         }
+
+        if field.fields.is_empty() {
+            continue;
+        }
+        if field.field_type != FieldType::Collection {
+            report.error(
+                "field.item_fields_not_collection",
+                format!("{field_path}.fields"),
+                format!(
+                    "field '{}' declares item fields but is not a collection",
+                    field.name
+                ),
+            );
+        }
+        validate_field_list(&field.fields, &format!("{field_path}.fields"), report);
     }
 }
 
@@ -1302,9 +1322,22 @@ fn validate_row_field(
     field: &Field,
     report: &mut ValidationReport,
 ) {
-    let path = format!("rows[{row_index}].{}", field.name);
-    let value = lookup_value(row, &field.name);
+    validate_field_value(
+        lookup_value(row, &field.name),
+        format!("rows[{row_index}].{}", field.name),
+        field,
+        report,
+    );
+}
 
+/// Validates one field value found at `path`, then each item of a
+/// collection against the collection's declared item fields.
+fn validate_field_value(
+    value: Option<&serde_json::Value>,
+    path: String,
+    field: &Field,
+    report: &mut ValidationReport,
+) {
     let Some(value) = value else {
         if field.required {
             report.error(
@@ -1337,6 +1370,36 @@ fn validate_row_field(
                 field_type_name(field.field_type)
             ),
         );
+        return;
+    }
+
+    if field.fields.is_empty() {
+        return;
+    }
+    let Some(items) = value.as_array() else {
+        return;
+    };
+    for (item_index, item) in items.iter().enumerate() {
+        let item_path = format!("{path}[{item_index}]");
+        let Some(item) = item.as_object() else {
+            report.error(
+                "dataset.invalid_collection_item",
+                item_path,
+                format!(
+                    "items of collection '{}' must be objects because it declares item fields",
+                    field.name
+                ),
+            );
+            continue;
+        };
+        for item_field in &field.fields {
+            validate_field_value(
+                lookup_object_value(item, &item_field.name),
+                format!("{item_path}.{}", item_field.name),
+                item_field,
+                report,
+            );
+        }
     }
 }
 

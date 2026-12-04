@@ -701,3 +701,167 @@ fn rejects_negative_repeater_gaps() {
         .collect::<Vec<_>>();
     assert_eq!(errors, [("value.negative", "pages[0].elements[0].gap_y")]);
 }
+
+fn collection_template(item_fields: &str) -> Template {
+    template(&format!(
+        r#"{{
+          "name": "Labels",
+          "document": {{
+            "width": {{ "value": 100, "unit": "points" }},
+            "height": {{ "value": 100, "unit": "points" }}
+          }},
+          "fields": [{{
+            "name": "labels",
+            "field_type": "collection",
+            "required": true,
+            "fields": {item_fields}
+          }}],
+          "pages": [{{ "elements": [] }}]
+        }}"#
+    ))
+}
+
+#[test]
+fn validates_required_item_fields_in_collections() {
+    let template = collection_template(
+        r#"[
+          { "name": "name", "field_type": "text", "required": true },
+          { "name": "address.postal_code", "field_type": "text", "required": true },
+          { "name": "copies", "field_type": "number" }
+        ]"#,
+    );
+    assert!(validate_template(&template).is_valid());
+
+    let valid = Dataset::from_json_reader(
+        r#"[{"labels":[
+          {"name":"Ada","address":{"postal_code":"10001"},"copies":2},
+          {"name":"Grace","address":{"postal_code":"20002"}}
+        ]}]"#
+            .as_bytes(),
+    )
+    .unwrap();
+    assert!(validate_job(&template, &valid).is_valid());
+
+    let invalid = Dataset::from_json_reader(
+        r#"[
+          {"labels":[{"name":"Ada","address":{"postal_code":"10001"}}]},
+          {"labels":[
+            {"name":"Ada","address":{"postal_code":"10001"}},
+            {"name":" ","address":{}},
+            "not an object",
+            {"name":"Linus","address":{"postal_code":null},"copies":"many"}
+          ]}
+        ]"#
+        .as_bytes(),
+    )
+    .unwrap();
+    let report = validate_job(&template, &invalid);
+    let errors = report
+        .errors()
+        .map(|diagnostic| {
+            (
+                diagnostic.code,
+                diagnostic.path.as_str(),
+                diagnostic.row_index,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        errors,
+        [
+            (
+                "dataset.empty_required_field",
+                "rows[1].labels[1].name",
+                Some(1)
+            ),
+            (
+                "dataset.missing_required_field",
+                "rows[1].labels[1].address.postal_code",
+                Some(1)
+            ),
+            (
+                "dataset.invalid_collection_item",
+                "rows[1].labels[2]",
+                Some(1)
+            ),
+            (
+                "dataset.empty_required_field",
+                "rows[1].labels[3].address.postal_code",
+                Some(1)
+            ),
+            (
+                "dataset.invalid_field_type",
+                "rows[1].labels[3].copies",
+                Some(1)
+            ),
+        ]
+    );
+    assert!(
+        report
+            .errors()
+            .any(|diagnostic| diagnostic.message
+                == "required field 'address.postal_code' is missing")
+    );
+}
+
+#[test]
+fn collections_without_item_fields_keep_their_existing_behavior() {
+    let template = template(
+        r#"{
+          "name": "Labels",
+          "document": {
+            "width": { "value": 100, "unit": "points" },
+            "height": { "value": 100, "unit": "points" }
+          },
+          "fields": [{ "name": "labels", "field_type": "collection", "required": true }],
+          "pages": [{ "elements": [] }]
+        }"#,
+    );
+    assert!(template.fields[0].fields.is_empty());
+    let dataset =
+        Dataset::from_json_reader(r#"[{"labels":[{"postal_code":""}, 3]}]"#.as_bytes()).unwrap();
+    assert!(validate_job(&template, &dataset).is_valid());
+}
+
+#[test]
+fn rejects_item_fields_on_non_collections_and_duplicate_item_names() {
+    let template = template(
+        r#"{
+          "name": "Labels",
+          "document": {
+            "width": { "value": 100, "unit": "points" },
+            "height": { "value": 100, "unit": "points" }
+          },
+          "fields": [
+            {
+              "name": "title",
+              "field_type": "text",
+              "fields": [{ "name": "x", "field_type": "text" }]
+            },
+            {
+              "name": "labels",
+              "field_type": "collection",
+              "fields": [
+                { "name": "postal_code", "field_type": "text" },
+                { "name": "postal_code", "field_type": "text" },
+                { "name": "", "field_type": "text" }
+              ]
+            }
+          ],
+          "pages": [{ "elements": [] }]
+        }"#,
+    );
+    let report = validate_template(&template);
+    let errors = report
+        .errors()
+        .map(|diagnostic| (diagnostic.code, diagnostic.path.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        errors,
+        [
+            ("field.item_fields_not_collection", "fields[0].fields"),
+            ("field.duplicate_name", "fields[1].fields[1].name"),
+            ("field.empty_name", "fields[1].fields[2].name"),
+        ]
+    );
+}

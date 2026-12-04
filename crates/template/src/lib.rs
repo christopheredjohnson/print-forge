@@ -271,6 +271,10 @@ pub struct Field {
     pub field_type: FieldType,
     #[serde(default)]
     pub required: bool,
+    /// Fields of each item in a `collection` field, validated per item.
+    /// Names are dotted paths within the item. Only valid on collections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<Field>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
