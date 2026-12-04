@@ -305,10 +305,12 @@ fn run_job(
     let dataset = Dataset {
         rows: job.rows.clone(),
     };
+    let assets = job_assets(job, state)?;
+    let bundled = matches!(assets, AssetSource::Bundled(_));
     let request = RenderRequest {
         template: &job.template,
         dataset: DatasetSource::InMemory(&dataset),
-        assets: job_assets(job, state)?,
+        assets,
         options: RenderOptions {
             output_mode: OutputMode::Combined,
             continue_on_error: true,
@@ -335,6 +337,13 @@ fn run_job(
         Err(error) => return Err(ApiError::internal(error.to_string())),
     };
 
+    let mut diagnostics = diagnostics;
+    if bundled {
+        let sources = asset_sources(&job.template);
+        for diagnostic in &mut diagnostics {
+            diagnostic.message = without_scratch_paths(&diagnostic.message, &sources);
+        }
+    }
     let check = check_response(job, diagnostics, succeeded);
     let pdf = if check.ok && !dry_run {
         let pdf = output.into_artifacts().into_values().next();
@@ -481,6 +490,26 @@ fn job_assets(job: &JobRequest, state: &AppState) -> Result<AssetSource, ApiErro
         }
     }
     Ok(AssetSource::Bundled(bundle))
+}
+
+/// A bundled job's assets live in a temporary directory, and engine messages
+/// name files by absolute path. Name them by the template's own path instead,
+/// so `/tmp/print-forge-assets-…/uploads/ab.png` reads `uploads/ab.png`.
+fn without_scratch_paths(message: &str, sources: &[&str]) -> String {
+    let mut message = message.to_owned();
+    for source in sources {
+        let suffix = format!("/{source}");
+        while let Some(end) = message.find(&suffix) {
+            let start = message[..end]
+                .rfind(char::is_whitespace)
+                .map_or(0, |space| space + 1);
+            if start == end {
+                break;
+            }
+            message.replace_range(start..=end, "");
+        }
+    }
+    message
 }
 
 /// Every asset path a template refers to: fonts, images and SVGs.
@@ -702,7 +731,21 @@ fn now_millis() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_stem, index_after, is_contained, root_message};
+    use super::{file_stem, index_after, is_contained, root_message, without_scratch_paths};
+
+    #[test]
+    fn names_bundled_assets_by_their_template_path() {
+        let message =
+            "page 0: image /tmp/print-forge-assets-1-2-3/uploads/ab.png resolves to 12.0 DPI";
+        assert_eq!(
+            without_scratch_paths(message, &["uploads/ab.png", "assets/fonts/x.ttf"]),
+            "page 0: image uploads/ab.png resolves to 12.0 DPI"
+        );
+        assert_eq!(
+            without_scratch_paths("uploads/ab.png is fine", &["uploads/ab.png"]),
+            "uploads/ab.png is fine"
+        );
+    }
 
     #[test]
     fn keeps_only_the_root_cause_of_a_layout_message() {

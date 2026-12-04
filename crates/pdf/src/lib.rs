@@ -1400,6 +1400,22 @@ mod tests {
     }
 
     #[test]
+    fn inspects_assets_with_the_renderers_decoders() {
+        let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/assets");
+        for name in ["images/layout-fixture.png", "images/layout-fixture.jpg"] {
+            let size =
+                super::inspect_raster_image(&std::fs::read(examples.join(name)).unwrap()).unwrap();
+            assert_eq!((size.width, size.height), (12.0, 8.0), "{name}");
+        }
+        assert!(super::inspect_raster_image(b"\x89PNG\r\n\x1a\n").is_err());
+
+        let svg = std::fs::read_to_string(examples.join("vectors/forge-mark.svg")).unwrap();
+        let size = super::inspect_svg(&svg).unwrap();
+        assert_eq!((size.width, size.height), (160.0, 160.0));
+        assert!(super::inspect_svg("<svg").is_err());
+    }
+
+    #[test]
     fn image_preflight_rejects_effective_dpi_below_the_configured_minimum() {
         let mut document = print_ready_fixture();
         let image = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
