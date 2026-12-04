@@ -17,9 +17,9 @@ use print_forge_engine::{
 };
 use print_forge_template::Color as PrintColor;
 use printpdf::{
-    BuiltinFont, Cmyk, Color, CurTransMat, FontId, Line, LineDashPattern, LinePoint, Mm, Op,
-    PaintMode, ParsedFont, PdfConformance, PdfDocument, PdfFont, PdfFontHandle, PdfPage,
-    PdfSaveOptions, Point, Pt, RawImage, Rect, Rgb, Svg, TextItem, WindingOrder, XObject,
+    BuiltinFont, Cmyk, Color, CurTransMat, ExternalXObject, FontId, Line, LineDashPattern,
+    LinePoint, Mm, Op, PaintMode, ParsedFont, PdfConformance, PdfDocument, PdfFont, PdfFontHandle,
+    PdfPage, PdfSaveOptions, Point, Pt, RawImage, Rect, Rgb, Svg, TextItem, WindingOrder, XObject,
     XObjectId, XObjectTransform, XmpMetadata,
 };
 use thiserror::Error;
@@ -712,23 +712,7 @@ fn render_svg(
     } else {
         let source = fs::read_to_string(&command.source)
             .with_context(|| format!("failed to read SVG {}", command.source.display()))?;
-        let mut warnings = Vec::new();
-        let parsed = Svg::parse(&source, &mut warnings).map_err(|error| {
-            anyhow!("failed to parse SVG {}: {error}", command.source.display())
-        })?;
-        let width = parsed
-            .width
-            .ok_or_else(|| anyhow!("SVG {} has no intrinsic width", command.source.display()))?
-            .0 as f32;
-        let height = parsed
-            .height
-            .ok_or_else(|| anyhow!("SVG {} has no intrinsic height", command.source.display()))?
-            .0 as f32;
-        ensure!(
-            width > 0.0 && height > 0.0,
-            "SVG {} must have positive intrinsic dimensions",
-            command.source.display()
-        );
+        let (parsed, width, height) = parse_svg(&source, &command.source.display().to_string())?;
         let resource = SvgResource {
             id: pdf.add_xobject(&parsed),
             width,
@@ -775,6 +759,56 @@ fn render_svg(
     });
     ops.push(Op::RestoreGraphicsState);
     Ok(())
+}
+
+/// Parse an SVG the way rendering does: it must have positive intrinsic
+/// width and height (in points), which `fit` scales from.
+fn parse_svg(source: &str, name: &str) -> Result<(ExternalXObject, f32, f32)> {
+    let mut warnings = Vec::new();
+    let parsed = Svg::parse(source, &mut warnings)
+        .map_err(|error| anyhow!("failed to parse SVG {name}: {error}"))?;
+    let width = parsed
+        .width
+        .ok_or_else(|| anyhow!("SVG {name} has no intrinsic width"))?
+        .0 as f32;
+    let height = parsed
+        .height
+        .ok_or_else(|| anyhow!("SVG {name} has no intrinsic height"))?
+        .0 as f32;
+    ensure!(
+        width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0,
+        "SVG {name} must have positive intrinsic dimensions"
+    );
+    Ok((parsed, width, height))
+}
+
+/// Intrinsic size of an image asset as the renderer will see it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct AssetSize {
+    /// Pixels for PNG and JPEG images, points for SVGs.
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Decode PNG or JPEG bytes exactly as rendering does and return their size
+/// in pixels. Lets callers reject an asset before a template refers to it.
+pub fn inspect_raster_image(bytes: &[u8]) -> PdfResult<AssetSize> {
+    let image = RawImage::decode_from_bytes(bytes, &mut Vec::new())
+        .map_err(|error| PdfError::Render(anyhow!("failed to decode image: {error}")))?;
+    if image.width == 0 || image.height == 0 {
+        return Err(PdfError::Render(anyhow!("image has no pixels")));
+    }
+    Ok(AssetSize {
+        width: image.width as f32,
+        height: image.height as f32,
+    })
+}
+
+/// Parse an SVG exactly as rendering does and return its intrinsic size in points.
+pub fn inspect_svg(source: &str) -> PdfResult<AssetSize> {
+    let (_, width, height) = parse_svg(source, "upload").map_err(PdfError::Render)?;
+    Ok(AssetSize { width, height })
 }
 
 fn render_qr_code(command: &QrCodeCommand, ops: &mut Vec<Op>) -> Result<()> {

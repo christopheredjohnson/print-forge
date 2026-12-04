@@ -1419,6 +1419,7 @@ dependencies = [
  "print-forge-application",
  "print-forge-dataset",
  "print-forge-engine",
+ "print-forge-pdf",
  "print-forge-template",
  "serde",
  "serde_json",
