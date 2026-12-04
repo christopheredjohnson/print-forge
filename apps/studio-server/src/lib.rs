@@ -26,7 +26,6 @@ use print_forge_application::{
     RenderRequest, WarningPolicy,
 };
 use print_forge_dataset::{DataRow, Dataset};
-use print_forge_engine::{BasicLayoutEngine, ElementLayoutError, LayoutError, LayoutOptions};
 use print_forge_template::{Element, Template};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -189,8 +188,11 @@ pub struct RowCheck {
 /// The innermost element that failed layout, located so the editor can point at it.
 #[derive(Debug, Serialize)]
 pub struct LayoutProblem {
-    pub code: &'static str,
+    /// `text.overflow` when text doesn't fit its box, otherwise `layout.failed`.
+    pub code: String,
+    /// The root cause, without the chain of element paths.
     pub message: String,
+    /// Innermost failing element, e.g. `pages[0].elements[0].items[8].template.children[1]`.
     pub element_path: String,
     /// Index of the top-level page element (`pages[n].elements[i]`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -304,7 +306,7 @@ fn run_job(
         Err(error) => return Err(ApiError::internal(error.to_string())),
     };
 
-    let check = check_response(job, asset_dir, diagnostics, succeeded);
+    let check = check_response(job, diagnostics, succeeded);
     let pdf = if check.ok && !dry_run {
         let pdf = output.into_artifacts().into_values().next();
         Some(pdf.ok_or_else(|| ApiError::internal("a successful job produced no PDF"))?)
@@ -317,7 +319,6 @@ fn run_job(
 /// Group job diagnostics by row and locate layout failures precisely.
 fn check_response(
     job: &JobRequest,
-    asset_dir: &Path,
     diagnostics: Vec<JobDiagnostic>,
     succeeded: bool,
 ) -> CheckResponse {
@@ -337,10 +338,7 @@ fn check_response(
             continue;
         };
         if diagnostic.phase == DiagnosticPhase::Layout {
-            row.layout = Some(
-                locate_layout_failure(job, asset_dir, row.row_index)
-                    .unwrap_or_else(|| layout_problem_from(&diagnostic)),
-            );
+            row.layout = Some(layout_problem(diagnostic));
         } else {
             row.diagnostics.push(diagnostic);
         }
@@ -352,81 +350,33 @@ fn check_response(
     }
 }
 
-/// The application crate reports a layout failure as text. Lay the failed row
-/// out again to recover the innermost element (for example the repeater item)
-/// so the editor can point at the right label and element.
-fn locate_layout_failure(
-    job: &JobRequest,
-    asset_dir: &Path,
-    row_index: usize,
-) -> Option<LayoutProblem> {
-    let options = LayoutOptions {
-        asset_base: asset_dir.to_owned(),
-    };
-    BasicLayoutEngine
-        .layout_with_options(&job.template, &job.rows[row_index], &options)
-        .err()
-        .map(|error| layout_problem(&error))
-}
-
-fn layout_problem_from(diagnostic: &JobDiagnostic) -> LayoutProblem {
-    let path = diagnostic.element_path.clone().unwrap_or_default();
+/// Locate a layout failure for the editor from the engine's diagnostic: the
+/// innermost failing element (for example one element of one label), the
+/// top-level element it belongs to, and the repeater item.
+fn layout_problem(diagnostic: JobDiagnostic) -> LayoutProblem {
+    let outer = diagnostic.element_path.unwrap_or_default();
+    let inner = diagnostic
+        .innermost_element_path
+        .unwrap_or_else(|| outer.clone());
     LayoutProblem {
-        code: "layout.invalid",
-        message: diagnostic.message.clone(),
-        element_index: index_after(&path, "elements["),
-        item_index: index_after(&path, "items["),
-        element_path: path,
+        message: root_message(&diagnostic.message, &inner),
+        element_index: index_after(&outer, "elements["),
+        item_index: index_after(&inner, "items["),
+        code: diagnostic.code,
+        element_path: inner,
     }
 }
 
-fn layout_problem(error: &LayoutError) -> LayoutProblem {
-    match error {
-        LayoutError::Document { message } => LayoutProblem {
-            code: "layout.document",
-            message: message.clone(),
-            element_path: String::new(),
-            element_index: None,
-            item_index: None,
-        },
-        LayoutError::Element {
-            element_path,
-            source,
-            ..
-        } => {
-            let mut path = element_path.as_str();
-            let mut cause = source;
-            while let ElementLayoutError::Nested {
-                element_path,
-                source,
-            } = cause
-            {
-                path = element_path;
-                cause = source.as_ref();
-            }
-            LayoutProblem {
-                code: layout_code(cause),
-                message: cause.to_string(),
-                element_path: path.to_owned(),
-                element_index: index_after(path, "elements["),
-                item_index: index_after(path, "items["),
-            }
-        }
+/// The engine's layout message names every element from the page down to the
+/// one that failed (`... element <innermost path>: <cause>`); keep the cause.
+fn root_message(message: &str, innermost_path: &str) -> String {
+    if innermost_path.is_empty() {
+        return message.to_owned();
     }
-}
-
-fn layout_code(error: &ElementLayoutError) -> &'static str {
-    match error {
-        ElementLayoutError::TextOverflow(_) => "text.overflow",
-        ElementLayoutError::InvalidLayout(_) | ElementLayoutError::Nested { .. } => {
-            "layout.invalid"
-        }
-        ElementLayoutError::MissingVariable(_) => "layout.missing_variable",
-        ElementLayoutError::InvalidTemplate(_) => "layout.invalid_template",
-        ElementLayoutError::UnsupportedElement(_) | ElementLayoutError::UnsupportedFeature(_) => {
-            "layout.unsupported"
-        }
-    }
+    message
+        .rsplit_once(&format!("{innermost_path}: "))
+        .map_or(message, |(_, cause)| cause)
+        .to_owned()
 }
 
 fn index_after(path: &str, marker: &str) -> Option<usize> {
@@ -668,7 +618,20 @@ fn now_millis() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_stem, index_after, is_contained};
+    use super::{file_stem, index_after, is_contained, root_message};
+
+    #[test]
+    fn keeps_only_the_root_cause_of_a_layout_message() {
+        let inner = "pages[0].elements[0].items[8].template.children[1]";
+        let message = format!(
+            "failed to lay out dataset row 0: page 0, element pages[0].elements[0]: element {inner}: layout failed: text exceeds its absolute bounds"
+        );
+        assert_eq!(
+            root_message(&message, inner),
+            "layout failed: text exceeds its absolute bounds"
+        );
+        assert_eq!(root_message("document: no pages", ""), "document: no pages");
+    }
 
     #[test]
     fn locates_element_and_repeater_item_indices() {

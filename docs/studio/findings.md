@@ -22,14 +22,14 @@ signed.
 
 Found on 2026-12-03 by rendering the first (single-file) prototype's exported
 templates with the `print-forge` CLI. These are independent of participant
-behavior and can be filed now. How the Studio editor works around each one
-today is noted in the last column.
+behavior. E1–E3 are fixed in the engine by [#15](https://github.com/christopheredjohnson/print-forge/pull/15); the last column says how
+Studio uses each fix.
 
 | ID | Finding | Evidence | Proposed action |
 | --- | --- | --- | --- |
-| E1 | `validate --dataset` reports a label job as valid, and `render` then fails it with "text exceeds its absolute bounds". Authors (and Studio) cannot rely on `validate` to predict render failures from text overflow. | Starter label template, 30-up stock, `task2-recipients.csv`: validate exit 0, render exit 4 on `items[8]`. | Follow-up issue: run text measurement during dataset validation. Studio works around it: the Studio server lays out every record on each check (`POST /api/check`), so overflow is caught before export. |
-| E2 | Required-field checks do not reach fields inside a repeater item. An empty `postal_code` in the `labels` collection renders a label with no postal code and no warning. | Same job: Dorothy Vaughan's label renders "Newport News, VA". | Follow-up issue: allow declaring item fields (and `required`) for collection fields. Until then the editor enforces it client-side (`studioIssues` in `apps/studio/src/model/checks.ts`). |
-| E3 | Repeaters have no gutter: the slot size is the template's width/height. Studio emulates label-stock gaps by widening the group and offsetting its children by half the gap. Works for the three stocks tested but is fragile and invisible in the template. | 2-up shipping stock with 3/16 in gutter renders 2 columns only with the half-gap offset. | Follow-up issue: add `gap_x`/`gap_y` (and possibly `start_index`) to grid repeaters. |
+| E1 | `validate --dataset` reports a label job as valid, and `render` then fails it with "text exceeds its absolute bounds". Authors (and Studio) cannot rely on `validate` to predict render failures from text overflow. | Starter label template, 30-up stock, `task2-recipients.csv`: validate exit 0, render exit 4 on `items[8]`. | Fixed in [#15](https://github.com/christopheredjohnson/print-forge/pull/15): `validate --dataset` lays out every row. Studio's check (`POST /api/check`) runs the full render pipeline as a dry run, and uses the engine's `text.overflow` code and innermost element path to point at the overflowing element and label. |
+| E2 | Required-field checks do not reach fields inside a repeater item. An empty `postal_code` in the `labels` collection renders a label with no postal code and no warning. | Same job: Dorothy Vaughan's label renders "Newport News, VA". | Fixed in [#15](https://github.com/christopheredjohnson/print-forge/pull/15): collection fields declare item `fields`. Studio declares every data column as a label item field, required when it's used and not marked optional, so the engine reports empty values at `rows[0].labels[N].field`. |
+| E3 | Repeaters have no gutter: the slot size is the template's width/height. Studio emulates label-stock gaps by widening the group and offsetting its children by half the gap. Works for the three stocks tested but is fragile and invisible in the template. | 2-up shipping stock with 3/16 in gutter renders 2 columns only with the half-gap offset. | Fixed in [#15](https://github.com/christopheredjohnson/print-forge/pull/15): repeaters take `gap_x`/`gap_y`. Studio exports the stock's gutters as gaps; the group is exactly one label. `start_index` remains E4. |
 | E4 | No way to start a label run part-way through a sheet (reuse a partly used sheet). | Not supported by `repeater`. | Wait for P3 session evidence before filing. |
 
 ## Participants
@@ -85,9 +85,9 @@ deferral with a reason, or a follow-up issue.
 
 | Source | Decision | Type (MVP change · deferred · follow-up) | Linear issue |
 | --- | --- | --- | --- |
-| E1 | | follow-up | |
-| E2 | | follow-up | |
-| E3 | | follow-up | |
+| E1 | Fixed in the engine ([#15](https://github.com/christopheredjohnson/print-forge/pull/15)) | follow-up | |
+| E2 | Fixed in the engine ([#15](https://github.com/christopheredjohnson/print-forge/pull/15)) | follow-up | |
+| E3 | Fixed in the engine ([#15](https://github.com/christopheredjohnson/print-forge/pull/15)) | follow-up | |
 
 ## Decision record: MVP interaction model
 
