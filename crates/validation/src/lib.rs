@@ -901,6 +901,18 @@ fn validate_element_contents(
                     "repeaters must be top-level page elements",
                 );
             }
+            validate_nonnegative_length(
+                repeater.gap_x,
+                format!("{path}.gap_x"),
+                "repeater horizontal gap",
+                report,
+            );
+            validate_nonnegative_length(
+                repeater.gap_y,
+                format!("{path}.gap_y"),
+                "repeater vertical gap",
+                report,
+            );
             if position_bounds(&repeater.template).is_none() {
                 report.error(
                     "repeater.missing_item_bounds",

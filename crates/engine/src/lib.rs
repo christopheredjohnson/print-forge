@@ -573,8 +573,20 @@ fn layout_repeater(
         ));
     }
 
-    let columns = ((page_width - start.x) / start.width).floor() as usize;
-    let rows = ((start.y + start.height) / start.height).floor() as usize;
+    let gap_x = repeater.gap_x.to_points();
+    let gap_y = repeater.gap_y.to_points();
+    if !gap_x.is_finite() || !gap_y.is_finite() || gap_x < 0.0 || gap_y < 0.0 {
+        return Err(ElementLayoutError::InvalidLayout(
+            "repeater gaps must be nonnegative and finite".to_owned(),
+        ));
+    }
+    let step_x = start.width + gap_x;
+    let step_y = start.height + gap_y;
+
+    // The first slot fits, so count how many further steps keep an item's far
+    // edge on the page. No gap is required after the last column or row.
+    let columns = additional_slots(page_width - start.x - start.width, step_x) + 1;
+    let rows = additional_slots(start.y, step_y) + 1;
     let (columns, rows) = match repeater.layout {
         RepeatLayout::Vertical => (1, rows),
         RepeatLayout::Horizontal => (columns, 1),
@@ -599,8 +611,8 @@ fn layout_repeater(
         let column = slot % columns;
         let row = slot / columns;
         let bounds = Rect {
-            x: start.x + column as f32 * start.width,
-            y: start.y - row as f32 * start.height,
+            x: start.x + column as f32 * step_x,
+            y: start.y - row as f32 * step_y,
             width: start.width,
             height: start.height,
         };
@@ -620,6 +632,13 @@ fn layout_repeater(
     }
 
     Ok(pages)
+}
+
+/// Number of whole `step`s that fit in `remaining` points, allowing the same
+/// 0.01pt tolerance used for the first slot so unit conversions such as
+/// millimeter label stock do not drop a final column or row.
+fn additional_slots(remaining: f32, step: f32) -> usize {
+    ((remaining + 0.01).max(0.0) / step).floor() as usize
 }
 
 fn layout_repeated_element(
@@ -3150,6 +3169,163 @@ mod tests {
             };
             assert_eq!((second.bounds.x, second.bounds.y), expected_second);
         }
+    }
+
+    fn gap_repeater(layout: &str, width: &str, height: &str, gaps: &str, slot: &str) -> Template {
+        serde_json::from_str(&format!(
+            r##"{{
+              "name": "Gapped {layout} repeater",
+              "document": {{ "width": {width}, "height": {height} }},
+              "pages": [{{ "elements": [{{
+                "type": "repeater",
+                "source": "items",
+                "layout": "{layout}",
+                {gaps}
+                "template": {{
+                  "type": "rectangle",
+                  "position": {slot},
+                  "fill": "#000000"
+                }}
+              }}] }}]
+            }}"##
+        ))
+        .unwrap()
+    }
+
+    fn rectangles_by_page(document: &super::ResolvedDocument) -> Vec<Vec<Rect>> {
+        document
+            .pages
+            .iter()
+            .map(|page| {
+                page.commands
+                    .iter()
+                    .filter_map(|command| match &command.command {
+                        DrawCommand::Rectangle(rectangle) => Some(rectangle.bounds),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn repeater_gaps_space_grid_slots_and_keep_the_last_column_and_row_on_the_page() {
+        let points = |value: f32| format!(r#"{{ "value": {value}, "unit": "points" }}"#);
+        let slot = format!(
+            r#"{{ "x": {}, "y": {}, "width": {}, "height": {} }}"#,
+            points(5.0),
+            points(70.0),
+            points(30.0),
+            points(30.0)
+        );
+        let gaps = format!(r#""gap_x": {}, "gap_y": {},"#, points(5.0), points(5.0));
+        let template = gap_repeater("grid", &points(105.0), &points(105.0), &gaps, &slot);
+        let data: DataRow =
+            serde_json::from_value(json!({ "items": (0..10).collect::<Vec<_>>() })).unwrap();
+
+        let document = BasicLayoutEngine.layout(&template, &data).unwrap();
+        let pages = rectangles_by_page(&document);
+        // 3 x 3 slots fit exactly: the trailing gap after the last column and
+        // row is not required to be on the page.
+        assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [9, 1]);
+        let origins = pages[0]
+            .iter()
+            .map(|bounds| (bounds.x, bounds.y))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            origins,
+            [
+                (5.0, 70.0),
+                (40.0, 70.0),
+                (75.0, 70.0),
+                (5.0, 35.0),
+                (40.0, 35.0),
+                (75.0, 35.0),
+                (5.0, 0.0),
+                (40.0, 0.0),
+                (75.0, 0.0),
+            ]
+        );
+        assert!(
+            pages[0]
+                .iter()
+                .all(|bounds| bounds.x + bounds.width <= 105.0 && bounds.y >= 0.0)
+        );
+        assert_eq!((pages[1][0].x, pages[1][0].y), (5.0, 70.0));
+
+        // One more point of gap leaves no room for a third column or row.
+        let gaps = format!(r#""gap_x": {}, "gap_y": {},"#, points(6.0), points(6.0));
+        let template = gap_repeater("grid", &points(105.0), &points(105.0), &gaps, &slot);
+        let document = BasicLayoutEngine.layout(&template, &data).unwrap();
+        let pages = rectangles_by_page(&document);
+        assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [4, 4, 2]);
+        assert_eq!((pages[0][1].x, pages[0][2].y), (41.0, 34.0));
+    }
+
+    #[test]
+    fn repeater_gaps_apply_along_horizontal_and_vertical_layouts() {
+        let points = |value: f32| format!(r#"{{ "value": {value}, "unit": "points" }}"#);
+        let slot = format!(
+            r#"{{ "x": {}, "y": {}, "width": {}, "height": {} }}"#,
+            points(10.0),
+            points(60.0),
+            points(20.0),
+            points(20.0)
+        );
+        let gaps = format!(r#""gap_x": {}, "gap_y": {},"#, points(4.0), points(8.0));
+        let data: DataRow = serde_json::from_value(json!({ "items": [1, 2] })).unwrap();
+        for (layout, expected_second) in [("horizontal", (34.0, 60.0)), ("vertical", (10.0, 32.0))]
+        {
+            let template = gap_repeater(layout, &points(100.0), &points(100.0), &gaps, &slot);
+            let document = BasicLayoutEngine.layout(&template, &data).unwrap();
+            let pages = rectangles_by_page(&document);
+            assert_eq!((pages[0][1].x, pages[0][1].y), expected_second, "{layout}");
+        }
+    }
+
+    #[test]
+    fn repeater_slot_counts_tolerate_millimeter_rounding() {
+        // Three 70mm labels across A4 width fill it exactly.
+        let millimeters = |value: f32| format!(r#"{{ "value": {value}, "unit": "millimeters" }}"#);
+        let slot = format!(
+            r#"{{ "x": {}, "y": {}, "width": {}, "height": {} }}"#,
+            millimeters(0.0),
+            millimeters(260.0),
+            millimeters(70.0),
+            millimeters(37.0)
+        );
+        let template = gap_repeater(
+            "horizontal",
+            &millimeters(210.0),
+            &millimeters(297.0),
+            "",
+            &slot,
+        );
+        let data: DataRow = serde_json::from_value(json!({ "items": [1, 2, 3] })).unwrap();
+        let document = BasicLayoutEngine.layout(&template, &data).unwrap();
+        assert_eq!(document.pages.len(), 1);
+    }
+
+    #[test]
+    fn rejects_negative_repeater_gaps() {
+        let points = |value: f32| format!(r#"{{ "value": {value}, "unit": "points" }}"#);
+        let slot = format!(
+            r#"{{ "x": {}, "y": {}, "width": {}, "height": {} }}"#,
+            points(10.0),
+            points(60.0),
+            points(20.0),
+            points(20.0)
+        );
+        let gaps = format!(r#""gap_x": {},"#, points(-1.0));
+        let template = gap_repeater("grid", &points(100.0), &points(100.0), &gaps, &slot);
+        let data: DataRow = serde_json::from_value(json!({ "items": [1] })).unwrap();
+        let error = BasicLayoutEngine.layout(&template, &data).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("repeater gaps must be nonnegative and finite"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -666,3 +666,38 @@ fn rejects_invalid_table_formats_and_nested_cell_content() {
     assert!(codes.contains(&"table.invalid_date"));
     assert!(codes.contains(&"table.nested_cell"));
 }
+
+#[test]
+fn rejects_negative_repeater_gaps() {
+    let template = template(
+        r##"{
+          "name": "Gapped labels",
+          "document": {
+            "width": { "value": 200, "unit": "points" },
+            "height": { "value": 200, "unit": "points" }
+          },
+          "pages": [{ "elements": [{
+            "type": "repeater",
+            "source": "labels",
+            "layout": "grid",
+            "gap_x": { "value": 2, "unit": "millimeters" },
+            "gap_y": { "value": -1, "unit": "points" },
+            "template": {
+              "type": "rectangle",
+              "position": {
+                "x": { "value": 10, "unit": "points" },
+                "y": { "value": 110, "unit": "points" },
+                "width": { "value": 50, "unit": "points" },
+                "height": { "value": 50, "unit": "points" }
+              }
+            }
+          }] }]
+        }"##,
+    );
+    let report = validate_template(&template);
+    let errors = report
+        .errors()
+        .map(|diagnostic| (diagnostic.code, diagnostic.path.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(errors, [("value.negative", "pages[0].elements[0].gap_y")]);
+}

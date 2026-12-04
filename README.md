@@ -221,6 +221,13 @@ left to right before moving downward. When no more complete slots fit on the
 page, Print Forge creates a continuation page and repeats that template page's
 header and footer.
 
+Optional `gap_x` and `gap_y` lengths, such as `{ "value": 0.125, "unit":
+"inches" }`, add space between adjacent slots for label stock with gutters.
+`gap_x` applies between columns in `horizontal` and `grid` layouts, and `gap_y`
+between rows in `vertical` and `grid` layouts. Both default to zero and must be
+nonnegative. A gap is only placed between slots, so the last column or row only
+needs its own width or height to fit on the page.
+
 Object fields in the current item are available directly, such as `{{name}}`.
 The same value is always available under `{{item.name}}`, `{{index}}` is the
 one-based item number, and original job data remains available under paths such
