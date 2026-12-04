@@ -331,8 +331,9 @@ added compatibly.
 
 ## Studio
 
-Studio is a browser editor for data-driven business cards and sheet labels.
-The editor (`apps/studio`) talks to `print-forge-studio`
+Studio is a browser editor for data-driven business cards and sheet labels,
+with text, lines, boxes, QR codes and images (PNG, JPEG or SVG logos and
+photos). The editor (`apps/studio`) talks to `print-forge-studio`
 (`apps/studio-server`), which checks every record and renders PDFs with the
 same crates as the CLI and stores projects as JSON files.
 
@@ -355,9 +356,18 @@ cargo run --release -p print-forge-studio-server -- --static-dir apps/studio/dis
 ```
 
 Server options: `--bind` (default `127.0.0.1:8787`), `--asset-dir` for fonts
-and images referenced by templates (default `examples`), and `--project-dir`
-(default `output/studio-projects`). Research and session material for the
-Studio MVP is in [docs/studio](docs/studio/README.md).
+and other assets referenced by templates (default `examples`), and
+`--project-dir` (default `output/studio-projects`). Research and session
+material for the Studio MVP is in [docs/studio](docs/studio/README.md).
+
+Images authors add are uploaded with `POST /api/projects/{id}/uploads` (the
+request body is the file, at most 10 MB and 40 megapixels; the type is taken
+from the bytes) and served back from `GET /api/projects/{id}/uploads/{name}`.
+They are stored in `<project-dir>/<id>.uploads/` and deleted with the project.
+Templates refer to them as `uploads/<name>`, a reserved prefix; a check or
+render job that uses them names its `project`, and the server bundles those
+files together with the fonts from `--asset-dir` for the engine. Every other
+asset path must stay inside `--asset-dir`.
 
 ## Development
 

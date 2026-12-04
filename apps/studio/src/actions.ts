@@ -1,7 +1,8 @@
 /** Editor commands shared by panels, the canvas, and keyboard shortcuts. */
-import { saveProject } from "./api";
+import { saveProject, uploadImage } from "./api";
 import { csvProblem } from "./model/csv";
 import { geometry } from "./model/geometry";
+import { initialImageSize, type UploadedImage } from "./model/image";
 import { newElement } from "./model/project";
 import { insertToken } from "./model/tokens";
 import type { DataTable, ElementType, StudioElement } from "./model/types";
@@ -19,6 +20,49 @@ export function addElement(type: ElementType, extra: Partial<StudioElement> = {}
   const el = newElement(type, geometry(project), extra);
   change((p) => void p.elements.push(el), "element_added", { element: type });
   select(el.id);
+}
+
+/** Matches the server's limit (`UPLOAD_LIMIT`), so a large file fails before it is sent. */
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const IMAGE_ACCEPT = "image/png,image/jpeg,image/svg+xml,.png,.jpg,.jpeg,.svg";
+
+async function upload(file: File): Promise<UploadedImage | null> {
+  const project = useEditor.getState().project;
+  if (!project) return null;
+  if (file.size > MAX_UPLOAD_BYTES) {
+    toast(`“${file.name}” is ${(file.size / 1024 / 1024).toFixed(1)} MB; images may be at most 10 MB.`);
+    track("image_rejected", { reason: "too_large" });
+    return null;
+  }
+  try {
+    return await uploadImage(project.id, file);
+  } catch (error) {
+    toast(`Couldn't add “${file.name}”: ${(error as Error).message}`);
+    track("image_rejected", { reason: (error as { code?: string }).code ?? "error" });
+    return null;
+  }
+}
+
+const fromUpload = (file: File, up: UploadedImage) => ({ src: up.path, format: up.format, name: file.name, naturalW: up.width, naturalH: up.height });
+
+/** Upload a logo or photo and place it, in its own proportions, at the top-left of the safe area. */
+export async function addImage(file: File) {
+  const up = await upload(file);
+  const project = useEditor.getState().project;
+  if (!up || !project) return;
+  addElement("image", { ...fromUpload(file, up), ...initialImageSize(up, geometry(project)) });
+}
+
+/** Swap an image's file, keeping its position and width. */
+export async function replaceImage(id: string, file: File) {
+  const up = await upload(file);
+  if (!up) return;
+  useEditor.getState().change((p) => {
+    const el = p.elements.find((e) => e.id === id);
+    if (el?.type !== "image") return;
+    Object.assign(el, fromUpload(file, up));
+    if (el.keepAspect) el.h = (el.w * up.height) / up.width;
+  }, "image_replaced", { format: up.format });
 }
 
 export function removeElement(id: string) {

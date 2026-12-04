@@ -1418,6 +1418,7 @@ dependencies = [
  "clap",
  "print-forge-application",
  "print-forge-dataset",
+ "print-forge-pdf",
  "print-forge-template",
  "serde",
  "serde_json",

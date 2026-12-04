@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { geometry } from "./model/geometry";
+import { effectiveDpi, sizeAtDpi } from "./model/image";
 import { recordCount } from "./model/project";
 import type { FixAction, Project, StudioElement, Units } from "./model/types";
 import { track } from "./session";
@@ -184,6 +185,13 @@ export const useEditor = create<EditorState>()((set, get) => ({
         return;
       case "makeSquare":
         withElement(action.elementId, (el) => void (el.h = el.w));
+        return;
+      case "fitResolution":
+        withElement(action.elementId, (el) => {
+          const dpi = el.type === "image" ? effectiveDpi(el) : null;
+          if (el.type !== "image" || dpi === null || dpi >= action.dpi) return;
+          Object.assign(el, sizeAtDpi(el, dpi, action.dpi));
+        });
         return;
       case "moveInside":
         withElement(action.elementId, (el) => {

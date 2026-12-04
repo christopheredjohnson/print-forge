@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { addElement, insertField, loadData } from "../actions";
+import { addElement, addImage, IMAGE_ACCEPT, insertField, loadData } from "../actions";
 import { parseCsv } from "../model/csv";
 import { recordObject } from "../model/project";
 import { track } from "../session";
@@ -7,12 +7,13 @@ import { useEditor } from "../store";
 import { toast } from "../toast";
 
 const SAMPLES = { card: "task1-team.csv", label: "task2-recipients.csv" } as const;
-const TAGS = { text: "Text", line: "Line", rect: "Box", qr: "QR" } as const;
+const TAGS = { text: "Text", line: "Line", rect: "Box", qr: "QR", image: "Image" } as const;
 
 function ElementsTab() {
   const project = useEditor((s) => s.project)!;
   const selected = useEditor((s) => s.selected);
   const select = useEditor((s) => s.select);
+  const imageInput = useRef<HTMLInputElement>(null);
   return (
     <>
       <h3>Add</h3>
@@ -21,6 +22,19 @@ function ElementsTab() {
         <button onClick={() => addElement("line")}>— Line</button>
         <button onClick={() => addElement("rect")}>▭ Box</button>
         <button onClick={() => addElement("qr")}>▦ QR code</button>
+        <button onClick={() => imageInput.current?.click()} title="Add a logo or photo (PNG, JPEG or SVG)">🖼 Image</button>
+        <input
+          ref={imageInput}
+          type="file"
+          accept={IMAGE_ACCEPT}
+          hidden
+          aria-label="Image file"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void addImage(file);
+          }}
+        />
       </div>
       <h3>On this {project.kind === "card" ? "card" : "label"}</h3>
       {project.elements.length === 0 && <p className="muted small-text">Nothing here yet. Add text above, or click a field in the Data tab.</p>}
@@ -30,7 +44,7 @@ function ElementsTab() {
         .map((el) => (
           <button key={el.id} className={`layer ${el.id === selected ? "sel" : ""}`} onClick={() => select(el.id)}>
             <span className="kind-tag">{TAGS[el.type]}</span>
-            <span className="txt">{el.type === "text" || el.type === "qr" ? el.value.replace(/\n/g, " ") : ""}</span>
+            <span className="txt">{el.type === "text" || el.type === "qr" ? el.value.replace(/\n/g, " ") : el.type === "image" ? el.name : ""}</span>
             {el.locked && <span aria-label="locked">🔒</span>}
           </button>
         ))}

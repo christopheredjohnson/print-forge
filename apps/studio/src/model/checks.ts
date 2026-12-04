@@ -1,8 +1,10 @@
 /** Turns the engine's verdict plus Studio-only checks into author-facing issues. */
 import type { CheckResponse, Diagnostic } from "../api";
 import { geometry } from "./geometry";
+import { effectiveDpi, OFFICE_DPI, sizeAtDpi } from "./image";
 import { describeElement, recordCount, recordName, usedFields } from "./project";
-import type { Fix, Issue, Project, StudioElement } from "./types";
+import { formatLength } from "./units";
+import type { Fix, ImageElement, Issue, Project, StudioElement } from "./types";
 
 const EPS = 1e-6;
 
@@ -83,10 +85,57 @@ function rowMessage(d: Diagnostic): string {
   return d.phase === "preflight" ? `Print-ready check: ${sentence(cause)}` : sentence(cause);
 }
 
+const size = (w: number, h: number) => `${formatLength(w, "in")} × ${formatLength(h, "in")} in (${formatLength(w, "mm")} × ${formatLength(h, "mm")} mm)`;
+
+/** Engine problems with an image element: too low a resolution for
+ * print-ready output, or a file that is missing or can't be read. The same
+ * image is on every card or label, so one issue covers all records. */
+function imageIssue(project: Project, d: Diagnostic): Issue | undefined {
+  const el = elementForPath(project, d.element_path ?? d.path);
+  if (el?.type !== "image") return undefined;
+  const what = describeElement(el);
+  const show: Fix = { label: "Show", action: { kind: "show", elementId: el.id } };
+  const dpi = /resolves to ([\d.]+) DPI; minimum is ([\d.]+) DPI/.exec(d.message);
+  if (dpi) {
+    const [actual, minimum] = [Number(dpi[1]), Number(dpi[2])];
+    const largest = sizeAtDpi(el, actual, minimum);
+    return {
+      key: `engine:image:${el.id}:dpi`,
+      severity: d.severity,
+      code: "image.low_resolution",
+      message: `${what} is ${Math.round(actual)} DPI at this size; print-ready PDFs need ${Math.round(minimum)} DPI. `
+        + `At ${Math.round(minimum)} DPI it can be at most ${size(largest.w, largest.h)}. Make it smaller, or replace it with a larger file.`,
+      source: "engine",
+      elementId: el.id,
+      fixes: [{ label: `Resize for ${Math.round(minimum)} DPI`, action: { kind: "fitResolution", elementId: el.id, dpi: minimum } }, show],
+    };
+  }
+  if (/failed to (read|decode|parse) (image|SVG)/.test(d.message)) {
+    const missing = /No such file|not found|os error 2/i.test(d.message);
+    return {
+      key: `engine:image:${el.id}:unreadable`,
+      severity: d.severity,
+      code: missing ? "image.missing" : "image.invalid",
+      message: missing
+        ? `${what} is missing from the Studio server. Replace it with the original file.`
+        : `${what} can't be read by the engine. Replace it with a PNG, JPEG or SVG file.`,
+      source: "engine",
+      elementId: el.id,
+      fixes: [show],
+    };
+  }
+  return undefined;
+}
+
 export function engineIssues(project: Project, response: CheckResponse, hasUnknownFields: boolean): Issue[] {
   const issues = response.diagnostics.map((d, n) => templateIssue(project, d, n));
   for (const row of response.rows) {
     for (const d of row.diagnostics) {
+      const image = imageIssue(project, d);
+      if (image) {
+        issues.push(image);
+        continue;
+      }
       const at = recordFieldForPath(project, row.row_index, d.path);
       const record = at?.record ?? (project.kind === "card" ? row.row_index : undefined);
       if (at && (d.code === "dataset.empty_required_field" || d.code === "dataset.missing_required_field")) {
@@ -122,6 +171,20 @@ export function engineIssues(project: Project, response: CheckResponse, hasUnkno
   return issues;
 }
 
+/** Labels print in the office without the engine's 300 DPI print-ready
+ * check, so warn when an image would print visibly soft. */
+function officeResolutionIssue(project: Project, el: ImageElement): Issue | undefined {
+  const dpi = effectiveDpi(el);
+  if (project.kind !== "label" || dpi === null || dpi >= OFFICE_DPI) return undefined;
+  const largest = sizeAtDpi(el, dpi, OFFICE_DPI);
+  return {
+    key: `image:lowres:${el.id}`, severity: "warning", code: "image.low_resolution",
+    message: `${describeElement(el)} is ${Math.round(dpi)} DPI at this size and may print blurry. For ${OFFICE_DPI} DPI keep it within ${size(largest.w, largest.h)}, or use a larger file.`,
+    source: "studio", elementId: el.id,
+    fixes: [{ label: `Resize for ${OFFICE_DPI} DPI`, action: { kind: "fitResolution", elementId: el.id, dpi: OFFICE_DPI } }],
+  };
+}
+
 /** Checks the engine does not make: print-safety hints, empty content, and
  * fields used on the design that aren't in the data. */
 export function studioIssues(project: Project): Issue[] {
@@ -139,7 +202,11 @@ export function studioIssues(project: Project): Issue[] {
     const bottom = el.y + el.h;
     const insideBleed = el.x >= -g.bleed - EPS && el.y >= -g.bleed - EPS && right <= g.w + g.bleed + EPS && bottom <= g.h + g.bleed + EPS;
     const insideSafe = el.x >= g.safe - EPS && el.y >= g.safe - EPS && right <= g.w - g.safe + EPS && bottom <= g.h - g.safe + EPS;
-    if ((el.type === "text" || el.type === "qr") && insideBleed && !insideSafe) {
+    // An image that reaches the bleed edge is meant to run off the edge (a
+    // background); one that stops short of it, like a logo, should stay safe.
+    const reachesBleed = g.bleed > 0 && (el.x <= -g.bleed + EPS || el.y <= -g.bleed + EPS || right >= g.w + g.bleed - EPS || bottom >= g.h + g.bleed - EPS);
+    const keepSafe = el.type === "text" || el.type === "qr" || (el.type === "image" && !reachesBleed);
+    if (keepSafe && insideBleed && !insideSafe) {
       issues.push({
         key: `safe:${el.id}`, severity: "warning", code: "element.outside_safe_area",
         message: `${describeElement(el)} is outside the safe area and may be trimmed off.`,
@@ -148,6 +215,10 @@ export function studioIssues(project: Project): Issue[] {
     }
     if (el.type === "text" && !el.value.trim()) {
       issues.push({ key: `emptytext:${el.id}`, severity: "warning", code: "text.empty", message: "A text box has no content.", source: "studio", elementId: el.id, fixes: [{ label: "Delete it", action: { kind: "delete", elementId: el.id } }] });
+    }
+    if (el.type === "image") {
+      const resolution = officeResolutionIssue(project, el);
+      if (resolution) issues.push(resolution);
     }
     if (el.type === "qr" && el.w < 0.5) {
       issues.push({ key: `qrsmall:${el.id}`, severity: "warning", code: "qr_code.small", message: "QR code is smaller than ½ in and may not scan reliably.", source: "studio", elementId: el.id, fixes: [] });

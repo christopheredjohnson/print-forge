@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, renderJob, type CheckResponse, type Diagnostic } from "../api";
 import { geometry, labelsPerSheet } from "../model/geometry";
+import { imageUrl, UPLOAD_PREFIX } from "../model/image";
 import { recordCount, recordName } from "../model/project";
 import { buildJob, buildTemplate, cliCommand, datasetFile, defaultPrintReady, slug } from "../model/template";
 import type { Issue } from "../model/types";
@@ -43,6 +44,7 @@ export function ExportDialog({ issues, engine, onClose }: { issues: Issue[]; eng
   const [error, setError] = useState<string | null>(null);
   const opened = useRef(false);
 
+  const images = [...new Set(project.elements.flatMap((e) => (e.type === "image" ? [e.src] : [])))];
   const errors = issues.filter((i) => i.severity === "error");
   const warnings = issues.filter((i) => i.severity === "warning");
   const engineReady = engine.status === "ready" && engine.checked === project;
@@ -154,6 +156,10 @@ export function ExportDialog({ issues, engine, onClose }: { issues: Issue[]; eng
             <div className="row" style={{ margin: "8px 0", gap: 6 }}>
               <button className="small" onClick={() => { download(`${slug(project.name)}.json`, new Blob([JSON.stringify(buildTemplate(project), null, 2) + "\n"], { type: "application/json" })); track("template_downloaded"); }}>Download template (.json)</button>
               <button className="small" onClick={() => { const d = datasetFile(project); download(d.name, new Blob([d.text], { type: d.type })); track("data_downloaded"); }}>Download data</button>
+              {images.map((src) => {
+                const file = src.slice(UPLOAD_PREFIX.length);
+                return <a key={src} className="button small" href={imageUrl(project.id, src)} download={file} title="Save into examples/uploads/">Download {file}</a>;
+              })}
             </div>
             <pre className="cmd">{cliCommand(project, printReady)}</pre>
           </details>

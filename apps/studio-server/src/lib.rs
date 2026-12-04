@@ -4,8 +4,27 @@
 //! is printable and every PDF it produces goes through
 //! `print_forge_application::render`, the same orchestration as
 //! `print-forge render`, so the editor can never disagree with the CLI.
+//!
+//! # Assets
+//!
+//! Template asset paths resolve in one of two places:
+//!
+//! - `uploads/<file>` names an image the author uploaded to the job's project
+//!   (see [`uploads`]). Uploads live next to the project, in
+//!   `<project-dir>/<id>.uploads/`, and are deleted with it.
+//! - Every other relative path (fonts today) resolves against `--asset-dir`.
+//!
+//! A job that refers to uploads names its project. The server then collects
+//! every asset the template refers to, from both places, into an
+//! [`AssetBundle`] keyed by the template's own paths, so the engine sees one
+//! asset base and `check_asset_paths` keeps rejecting anything that could
+//! escape either directory. Jobs without uploads resolve against
+//! `--asset-dir` directly, as before.
+
+mod uploads;
 
 use std::{
+    collections::BTreeSet,
     io,
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -21,9 +40,9 @@ use axum::{
     routing::{any, get, post},
 };
 use print_forge_application::{
-    self as application, AssetSource, DatasetSource, DiagnosticPhase, DiagnosticSeverity,
-    JobDiagnostic, JobError, MemoryOutputWriter, OutputMode, PdfRenderOptions, RenderOptions,
-    RenderRequest, WarningPolicy,
+    self as application, AssetBundle, AssetSource, DatasetSource, DiagnosticPhase,
+    DiagnosticSeverity, JobDiagnostic, JobError, MemoryOutputWriter, OutputMode, PdfRenderOptions,
+    RenderOptions, RenderRequest, WarningPolicy,
 };
 use print_forge_dataset::{DataRow, Dataset};
 use print_forge_template::{Element, Template};
@@ -35,6 +54,7 @@ use tower_http::services::{ServeDir, ServeFile};
 pub const BODY_LIMIT: usize = 16 * 1024 * 1024;
 /// Largest number of dataset rows accepted by one check or render request.
 pub const MAX_ROWS: usize = 10_000;
+pub use uploads::{MAX_UPLOAD_PIXELS, UPLOAD_LIMIT};
 
 #[derive(Debug, Clone)]
 pub struct StudioConfig {
@@ -67,6 +87,11 @@ pub fn router(config: StudioConfig) -> Router {
             "/api/projects/{id}",
             get(get_project).put(put_project).delete(delete_project),
         )
+        .route(
+            "/api/projects/{id}/uploads",
+            post(uploads::upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+        )
+        .route("/api/projects/{id}/uploads/{name}", get(uploads::serve))
         .route("/api/{*rest}", any(api_not_found))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(state);
@@ -163,6 +188,9 @@ struct JobRequest {
     rows: Vec<DataRow>,
     #[serde(default)]
     print_ready: bool,
+    /// The Studio project whose uploads `uploads/<file>` paths name.
+    #[serde(default)]
+    project: Option<String>,
 }
 
 /// Engine verdict for a job, as produced by `print_forge_application::render`:
@@ -222,6 +250,9 @@ fn parse_job(body: &[u8]) -> Result<JobRequest, ApiError> {
         ));
     }
     check_asset_paths(&job.template)?;
+    if let Some(project) = &job.project {
+        validate_project_id(project)?;
+    }
     Ok(job)
 }
 
@@ -230,8 +261,7 @@ async fn check(
     body: Bytes,
 ) -> Result<Json<CheckResponse>, ApiError> {
     let job = parse_job(&body)?;
-    let asset_dir = state.asset_dir.clone();
-    let (response, _) = tokio::task::spawn_blocking(move || run_job(&job, &asset_dir, true))
+    let (response, _) = tokio::task::spawn_blocking(move || run_job(&job, &state, true))
         .await
         .map_err(|error| ApiError::internal(error.to_string()))??;
     Ok(Json(response))
@@ -239,9 +269,8 @@ async fn check(
 
 async fn render(State(state): State<Arc<AppState>>, body: Bytes) -> Result<Response, ApiError> {
     let job = parse_job(&body)?;
-    let asset_dir = state.asset_dir.clone();
     let name = file_stem(&job.template.name);
-    let (check, pdf) = tokio::task::spawn_blocking(move || run_job(&job, &asset_dir, false))
+    let (check, pdf) = tokio::task::spawn_blocking(move || run_job(&job, &state, false))
         .await
         .map_err(|error| ApiError::internal(error.to_string()))??;
     let Some(pdf) = pdf else {
@@ -270,16 +299,18 @@ async fn render(State(state): State<Arc<AppState>>, body: Bytes) -> Result<Respo
 /// only when every row succeeded.
 fn run_job(
     job: &JobRequest,
-    asset_dir: &Path,
+    state: &AppState,
     dry_run: bool,
 ) -> Result<(CheckResponse, Option<Vec<u8>>), ApiError> {
     let dataset = Dataset {
         rows: job.rows.clone(),
     };
+    let assets = job_assets(job, state)?;
+    let bundled = matches!(assets, AssetSource::Bundled(_));
     let request = RenderRequest {
         template: &job.template,
         dataset: DatasetSource::InMemory(&dataset),
-        assets: AssetSource::Directory(asset_dir.to_owned()),
+        assets,
         options: RenderOptions {
             output_mode: OutputMode::Combined,
             continue_on_error: true,
@@ -306,6 +337,13 @@ fn run_job(
         Err(error) => return Err(ApiError::internal(error.to_string())),
     };
 
+    let mut diagnostics = diagnostics;
+    if bundled {
+        let sources = asset_sources(&job.template);
+        for diagnostic in &mut diagnostics {
+            diagnostic.message = without_scratch_paths(&diagnostic.message, &sources);
+        }
+    }
     let check = check_response(job, diagnostics, succeeded);
     let pdf = if check.ok && !dry_run {
         let pdf = output.into_artifacts().into_values().next();
@@ -402,8 +440,80 @@ fn file_stem(name: &str) -> String {
     }
 }
 
-/// Reject asset paths that could read outside the asset directory.
+/// Reject asset paths that could read outside the asset directory, and
+/// `uploads/` paths that do not name a file the upload endpoint could create.
 fn check_asset_paths(template: &Template) -> Result<(), ApiError> {
+    for source in asset_sources(template) {
+        if !is_contained(source) {
+            return Err(ApiError::bad_request(
+                "asset.outside_asset_dir",
+                format!(
+                    "asset path `{source}` must be a relative path inside the Studio asset directory"
+                ),
+            ));
+        }
+        if uploads::is_upload_path(source) && uploads::upload_name(source).is_none() {
+            return Err(ApiError::bad_request(
+                "asset.invalid_upload",
+                format!("`{source}` is not a Studio upload; upload the image again"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Where the engine finds this job's assets. See the module docs.
+fn job_assets(job: &JobRequest, state: &AppState) -> Result<AssetSource, ApiError> {
+    let sources = asset_sources(&job.template);
+    if !sources.iter().any(|source| uploads::is_upload_path(source)) {
+        return Ok(AssetSource::Directory(state.asset_dir.clone()));
+    }
+    let Some(project) = &job.project else {
+        return Err(ApiError::bad_request(
+            "asset.no_project",
+            "a job that uses uploaded images must name its Studio `project`",
+        ));
+    };
+    let upload_dir = uploads::upload_dir(&state.project_dir, project);
+    let mut bundle = AssetBundle::new();
+    for source in sources.into_iter().collect::<BTreeSet<_>>() {
+        let path = match uploads::upload_name(source) {
+            Some(name) => upload_dir.join(name),
+            None => state.asset_dir.join(source),
+        };
+        // A missing file stays out of the bundle; the engine then reports it
+        // against the element that uses it, exactly as for a missing font.
+        match std::fs::read(&path) {
+            Ok(bytes) => bundle.insert(source, bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(AssetSource::Bundled(bundle))
+}
+
+/// A bundled job's assets live in a temporary directory, and engine messages
+/// name files by absolute path. Name them by the template's own path instead,
+/// so `/tmp/print-forge-assets-…/uploads/ab.png` reads `uploads/ab.png`.
+fn without_scratch_paths(message: &str, sources: &[&str]) -> String {
+    let mut message = message.to_owned();
+    for source in sources {
+        let suffix = format!("/{source}");
+        while let Some(end) = message.find(&suffix) {
+            let start = message[..end]
+                .rfind(char::is_whitespace)
+                .map_or(0, |space| space + 1);
+            if start == end {
+                break;
+            }
+            message.replace_range(start..=end, "");
+        }
+    }
+    message
+}
+
+/// Every asset path a template refers to: fonts, images and SVGs.
+fn asset_sources(template: &Template) -> Vec<&str> {
     let mut sources: Vec<&str> = Vec::new();
     for font in &template.fonts {
         sources.push(&font.regular);
@@ -419,15 +529,7 @@ fn check_asset_paths(template: &Template) -> Result<(), ApiError> {
             collect_sources(element, &mut sources);
         }
     }
-    match sources.into_iter().find(|source| !is_contained(source)) {
-        Some(source) => Err(ApiError::bad_request(
-            "asset.outside_asset_dir",
-            format!(
-                "asset path `{source}` must be a relative path inside the Studio asset directory"
-            ),
-        )),
-        None => Ok(()),
-    }
+    sources
 }
 
 fn collect_sources<'a>(element: &'a Element, sources: &mut Vec<&'a str>) {
@@ -488,18 +590,24 @@ struct PutProject {
     project: Value,
 }
 
-fn project_path(state: &AppState, id: &str) -> Result<PathBuf, ApiError> {
+fn validate_project_id(id: &str) -> Result<(), ApiError> {
     let valid = !id.is_empty()
         && id.len() <= 64
         && id
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || character == '-');
-    if !valid {
-        return Err(ApiError::bad_request(
+    if valid {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request(
             "project.invalid_id",
             "project ids use 1-64 ASCII letters, digits, or hyphens",
-        ));
+        ))
     }
+}
+
+fn project_path(state: &AppState, id: &str) -> Result<PathBuf, ApiError> {
+    validate_project_id(id)?;
     Ok(state.project_dir.join(format!("{id}.json")))
 }
 
@@ -594,8 +702,13 @@ async fn delete_project(
 ) -> Result<StatusCode, ApiError> {
     let path = project_path(&state, &id)?;
     match tokio::fs::remove_file(&path).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(project_not_found()),
+        Err(error) => return Err(error.into()),
+    }
+    match tokio::fs::remove_dir_all(uploads::upload_dir(&state.project_dir, &id)).await {
         Ok(()) => Ok(StatusCode::NO_CONTENT),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(project_not_found()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(StatusCode::NO_CONTENT),
         Err(error) => Err(error.into()),
     }
 }
@@ -618,7 +731,21 @@ fn now_millis() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_stem, index_after, is_contained, root_message};
+    use super::{file_stem, index_after, is_contained, root_message, without_scratch_paths};
+
+    #[test]
+    fn names_bundled_assets_by_their_template_path() {
+        let message =
+            "page 0: image /tmp/print-forge-assets-1-2-3/uploads/ab.png resolves to 12.0 DPI";
+        assert_eq!(
+            without_scratch_paths(message, &["uploads/ab.png", "assets/fonts/x.ttf"]),
+            "page 0: image uploads/ab.png resolves to 12.0 DPI"
+        );
+        assert_eq!(
+            without_scratch_paths("uploads/ab.png is fine", &["uploads/ab.png"]),
+            "uploads/ab.png is fine"
+        );
+    }
 
     #[test]
     fn keeps_only_the_root_cause_of_a_layout_message() {

@@ -1,7 +1,9 @@
-import { memo, type CSSProperties, type ReactNode } from "react";
+import { memo, useState, type CSSProperties, type ReactNode } from "react";
+import { imageUrl } from "../model/image";
 import { fitText } from "../model/textFit";
 import { resolveTokens, splitTokens } from "../model/tokens";
-import type { StudioElement } from "../model/types";
+import type { ImageElement, StudioElement } from "../model/types";
+import { useEditor } from "../store";
 
 interface Props {
   el: StudioElement;
@@ -37,6 +39,17 @@ function qrModules(seed: string, n = 21): boolean[] {
     }
   }
   return modules;
+}
+
+const OBJECT_FIT = { contain: "contain", cover: "cover", stretch: "fill" } as const;
+
+/** The uploaded file, fitted to the box the way the engine fits it. */
+function ImageBody({ el }: { el: ImageElement }) {
+  const projectId = useEditor((s) => s.project?.id);
+  const url = projectId ? imageUrl(projectId, el.src) : "";
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!url || failed === url) return <div className="image-missing">Image missing</div>;
+  return <img src={url} alt={el.name} draggable={false} onError={() => setFailed(url)} style={{ objectFit: OBJECT_FIT[el.fit] }} />;
 }
 
 function textContent(value: string, record: Record<string, string> | null, showFields: boolean, interactive: boolean): ReactNode[] {
@@ -77,6 +90,9 @@ export const ElementView = memo(function ElementView({ el, ppi, ox, oy, record, 
     case "rect":
       style.background = el.fill ?? "transparent";
       if (el.stroke > 0) style.boxShadow = `inset 0 0 0 ${(el.stroke / 72) * ppi}px ${el.color}`;
+      break;
+    case "image":
+      body = <ImageBody el={el} />;
       break;
     case "qr": {
       const n = 21;
