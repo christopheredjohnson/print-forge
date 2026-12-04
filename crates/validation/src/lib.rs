@@ -46,6 +46,41 @@ pub struct Diagnostic {
     pub element_path: Option<String>,
 }
 
+impl Diagnostic {
+    /// Creates an error diagnostic with no row, page, or element context, for
+    /// callers that add checks of their own to a [`ValidationReport`].
+    #[must_use]
+    pub fn error(code: &'static str, path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            severity: Severity::Error,
+            code,
+            path: path.into(),
+            message: message.into(),
+            row_index: None,
+            page_index: None,
+            element_path: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_row_index(mut self, row_index: usize) -> Self {
+        self.row_index = Some(row_index);
+        self
+    }
+
+    #[must_use]
+    pub fn with_page_index(mut self, page_index: usize) -> Self {
+        self.page_index = Some(page_index);
+        self
+    }
+
+    #[must_use]
+    pub fn with_element_path(mut self, element_path: impl Into<String>) -> Self {
+        self.element_path = Some(element_path.into());
+        self
+    }
+}
+
 impl fmt::Display for Diagnostic {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -131,6 +166,11 @@ impl ValidationReport {
     /// Appends diagnostics from another report while preserving their order.
     pub fn extend(&mut self, other: Self) {
         self.append(other);
+    }
+
+    /// Appends one diagnostic.
+    pub fn push(&mut self, diagnostic: Diagnostic) {
+        self.diagnostics.push(diagnostic);
     }
 }
 

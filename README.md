@@ -39,12 +39,21 @@ Every command supports `--help`; the root command also supports `--version`.
 
 | Command | Usage | Purpose |
 | --- | --- | --- |
-| `validate` | `validate <TEMPLATE> [--dataset <DATASET>]` | Validate a JSON template and, optionally, every CSV or JSON dataset row. |
+| `validate` | `validate <TEMPLATE> [--dataset <DATASET>]` | Validate a JSON template and, optionally, every CSV or JSON dataset row, including laying each row out. |
 | `inspect-data` | `inspect-data <DATASET>` | Parse a CSV or JSON dataset and report its row count. |
 | `render` | `render <TEMPLATE> <DATASET> <OUTPUT> [OPTIONS]` | Render one combined PDF or one PDF per selected dataset row. |
 
 For `render`, `<OUTPUT>` is a PDF path in combined mode and a directory in
 separate mode.
+
+`validate --dataset` checks each row against the template's fields and data
+sources, then lays out every row that passes, without rendering a PDF. Layout
+failures that only the data reveals, such as an address too long for a label
+whose text uses `"overflow": "error"`, are reported with the row, the
+`text.overflow` or `layout.failed` code, and the innermost element path, such as
+`pages[0].elements[0].items[8].template.children[1]`. PDF preflight checks,
+such as image resolution and QR module size, still run only during `render`;
+use `render --dry-run` to check them without writing files.
 
 ### Render options
 
@@ -304,6 +313,8 @@ fields hold the same path. Text that does not fit its bounds under its
 `overflow` policy uses the `text.overflow` code; other layout failures use
 `layout.failed`. `LayoutError::innermost_element_path()` and
 `LayoutError::root_cause()` expose the same information to engine callers.
+`validate_job_with_layout` runs the same validation and per-row layout as
+`validate --dataset` and returns a `ValidationReport`.
 
 The renderer-neutral `LayoutEngine` trait accepts `LayoutOptions`, and the
 `DocumentRenderer` trait returns the stable `PdfResult`/`PdfError` boundary.

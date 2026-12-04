@@ -322,3 +322,105 @@ fn validate_with_dataset_reports_collection_item_field_paths() {
          required field 'postal_code' cannot be empty"
     ));
 }
+
+fn label_grid_document() -> String {
+    valid_document(
+        r##"{
+          "type": "repeater",
+          "source": "labels",
+          "layout": "grid",
+          "template": {
+            "type": "group",
+            "position": {
+              "x": { "value": 0, "unit": "points" },
+              "y": { "value": 75, "unit": "points" },
+              "width": { "value": 25, "unit": "points" },
+              "height": { "value": 25, "unit": "points" }
+            },
+            "children": [
+              {
+                "type": "rectangle",
+                "position": {
+                  "x": { "value": 0, "unit": "points" },
+                  "y": { "value": 0, "unit": "points" },
+                  "width": { "value": 25, "unit": "points" },
+                  "height": { "value": 25, "unit": "points" }
+                }
+              },
+              {
+                "type": "text",
+                "position": {
+                  "x": { "value": 1, "unit": "points" },
+                  "y": { "value": 1, "unit": "points" },
+                  "width": { "value": 23, "unit": "points" },
+                  "height": { "value": 8, "unit": "points" }
+                },
+                "value": "{{address}}",
+                "font_size": { "value": 6, "unit": "points" },
+                "overflow": "error"
+              }
+            ]
+          }
+        }"##,
+    )
+}
+
+#[test]
+fn validate_with_dataset_reports_text_overflow_that_render_would_hit() {
+    let directory = TestDir::new("layout-overflow");
+    let template = directory.write("template.json", &label_grid_document());
+    let mut labels = [r#"{"address":"1 Elm"}"#; 10];
+    labels[8] = r#"{"address":"1234 Exceptionally Long Boulevard Northwest"}"#;
+    let dataset = directory.write(
+        "dataset.json",
+        &format!(r#"[{{"labels":[{}]}}]"#, labels.join(",")),
+    );
+
+    let validated = run(&[
+        "validate",
+        template.to_str().unwrap(),
+        "--dataset",
+        dataset.to_str().unwrap(),
+    ]);
+    assert_eq!(validated.status.code(), Some(3));
+    assert!(stderr(&validated).contains(
+        "error[text.overflow] pages[0].elements[0].items[8].template.children[1]: \
+         dataset row 0: layout failed: text exceeds its absolute bounds"
+    ));
+
+    let pdf = directory.path().join("output.pdf");
+    let rendered = run(&[
+        "--json",
+        "render",
+        template.to_str().unwrap(),
+        dataset.to_str().unwrap(),
+        pdf.to_str().unwrap(),
+        "--summary",
+        directory.path().join("summary.json").to_str().unwrap(),
+    ]);
+    assert_eq!(rendered.status.code(), Some(4));
+    let summary: Value =
+        serde_json::from_slice(&fs::read(directory.path().join("summary.json")).unwrap()).unwrap();
+    let diagnostic = &summary["records"][0]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "text.overflow");
+    assert_eq!(diagnostic["element_path"], "pages[0].elements[0]");
+    assert_eq!(
+        diagnostic["innermost_element_path"],
+        "pages[0].elements[0].items[8].template.children[1]"
+    );
+
+    let fitting = directory.write(
+        "fitting.json",
+        &format!(
+            r#"[{{"labels":[{}]}}]"#,
+            [r#"{"address":"1 Elm"}"#; 10].join(",")
+        ),
+    );
+    let validated = run(&[
+        "validate",
+        template.to_str().unwrap(),
+        "--dataset",
+        fitting.to_str().unwrap(),
+    ]);
+    assert!(validated.status.success(), "{}", stderr(&validated));
+}
