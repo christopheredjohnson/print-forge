@@ -1,9 +1,7 @@
 /** Turns the engine's verdict plus Studio-only checks into author-facing issues. */
 import type { CheckResponse, Diagnostic } from "../api";
 import { geometry } from "./geometry";
-import { describeElement, recordCount, recordName, recordObject, requiredFields, usedFields } from "./project";
-import { fitText } from "./textFit";
-import { resolveTokens } from "./tokens";
+import { describeElement, recordCount, recordName, usedFields } from "./project";
 import type { Fix, Issue, Project, StudioElement } from "./types";
 
 const EPS = 1e-6;
@@ -22,9 +20,15 @@ function elementForPath(project: Project, path: string | undefined): StudioEleme
   return index === undefined ? undefined : project.elements[index];
 }
 
-function fieldForPath(path: string | undefined): string | undefined {
-  const match = /^rows\[\d+\]\.(.+)$/.exec(path ?? "");
-  return match?.[1];
+/** The record and field a dataset path refers to: `rows[2].title` for cards,
+ * `rows[0].labels[5].postal_code` for labels. */
+function recordFieldForPath(project: Project, rowIndex: number, path: string | undefined): { record: number; field: string } | undefined {
+  if (project.kind === "card") {
+    const match = /^rows\[\d+\]\.(.+)$/.exec(path ?? "");
+    return match ? { record: rowIndex, field: match[1] } : undefined;
+  }
+  const match = /^rows\[\d+\]\.labels\[(\d+)\]\.(.+)$/.exec(path ?? "");
+  return match ? { record: Number(match[1]), field: match[2] } : undefined;
 }
 
 function sentence(text: string): string {
@@ -73,14 +77,6 @@ function templateIssue(project: Project, d: Diagnostic, n: number): Issue {
   };
 }
 
-/** Which label element most likely overflowed, when the engine only names the label. */
-function overflowingLabelElement(project: Project, record: number): StudioElement | undefined {
-  const candidates = project.elements.filter((e) => e.type === "text" && e.overflow === "error");
-  if (candidates.length <= 1) return candidates[0];
-  const rec = recordObject(project, record);
-  return candidates.find((e) => e.type === "text" && !fitText(e, resolveTokens(e.value, rec)).fits);
-}
-
 /** Engine row messages repeat the row number Studio already shows; keep the cause. */
 function rowMessage(d: Diagnostic): string {
   const cause = d.message.replace(/^failed to (render|lay out) dataset row \d+: /, "");
@@ -91,21 +87,20 @@ export function engineIssues(project: Project, response: CheckResponse, hasUnkno
   const issues = response.diagnostics.map((d, n) => templateIssue(project, d, n));
   for (const row of response.rows) {
     for (const d of row.diagnostics) {
-      const field = fieldForPath(d.path);
-      const record = project.kind === "card" ? row.row_index : undefined;
-      if (field && record !== undefined && (d.code === "dataset.empty_required_field" || d.code === "dataset.missing_required_field")) {
-        issues.push(emptyFieldIssue(project, record, field, "engine"));
+      const at = recordFieldForPath(project, row.row_index, d.path);
+      const record = at?.record ?? (project.kind === "card" ? row.row_index : undefined);
+      if (at && (d.code === "dataset.empty_required_field" || d.code === "dataset.missing_required_field")) {
+        issues.push(emptyFieldIssue(project, at.record, at.field, "engine"));
       } else {
         issues.push({ key: `engine:r:${row.row_index}:${d.code}:${d.path ?? ""}`, severity: d.severity, code: d.code, message: rowMessage(d), source: "engine", record, fixes: [] });
       }
     }
     const layout = row.layout;
     if (!layout) continue;
-    if (layout.code === "layout.missing_variable" && hasUnknownFields) continue;
+    // An unknown field is already reported, with a clearer message, by Studio.
+    if (hasUnknownFields && layout.message.startsWith("template variable is missing")) continue;
     const record = project.kind === "card" ? row.row_index : layout.item_index;
-    const el = project.kind === "card"
-      ? layout.element_index !== undefined ? project.elements[layout.element_index] : undefined
-      : record !== undefined && layout.code === "text.overflow" ? overflowingLabelElement(project, record) : undefined;
+    const el = elementForPath(project, layout.element_path);
     const where = record !== undefined ? recordName(project, record) : "this job";
     const fixes: Fix[] = [{ label: "Show", action: { kind: "show", elementId: el?.id, record } }];
     if (layout.code === "text.overflow" && el?.type === "text" && el.overflow !== "shrink") {
@@ -127,8 +122,8 @@ export function engineIssues(project: Project, response: CheckResponse, hasUnkno
   return issues;
 }
 
-/** Checks the engine does not make: print-safety hints, unknown fields, and
- * required values inside label records (the engine does not see item fields). */
+/** Checks the engine does not make: print-safety hints, empty content, and
+ * fields used on the design that aren't in the data. */
 export function studioIssues(project: Project): Issue[] {
   const g = geometry(project);
   const issues: Issue[] = [];
@@ -170,14 +165,6 @@ export function studioIssues(project: Project): Issue[] {
   }
   if (!recordCount(project) && !used.size) {
     issues.push({ key: "nodata", severity: "warning", code: "data.none", message: `No data connected. Every ${noun} will be identical.`, source: "studio", fixes: [{ label: "Open Data tab", action: { kind: "openData" } }] });
-  }
-
-  if (project.kind === "label") {
-    const required = requiredFields(project);
-    for (let i = 0; i < recordCount(project); i++) {
-      const rec = recordObject(project, i)!;
-      for (const field of required) if (!rec[field]?.trim()) issues.push(emptyFieldIssue(project, i, field, "studio"));
-    }
   }
   return issues;
 }

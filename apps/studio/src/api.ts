@@ -12,8 +12,11 @@ export interface Diagnostic {
   row_index?: number;
   page_index?: number;
   element_path?: string;
+  innermost_element_path?: string;
 }
 
+/** Where a record failed layout: `code` is `text.overflow` or `layout.failed`,
+ * `element_path` is the innermost failing element. */
 export interface LayoutProblem {
   code: string;
   message: string;
