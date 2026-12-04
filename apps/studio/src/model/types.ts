@@ -4,7 +4,7 @@
 
 export type Kind = "card" | "label";
 export type Units = "in" | "mm";
-export type ElementType = "text" | "line" | "rect" | "qr";
+export type ElementType = "text" | "line" | "rect" | "qr" | "image";
 export type TextAlign = "left" | "center" | "right";
 export type TextOverflow = "error" | "shrink" | "clip";
 
@@ -48,7 +48,28 @@ export interface QrElement extends BaseElement {
   color: string;
 }
 
-export type StudioElement = TextElement | LineElement | RectElement | QrElement;
+/** How an image fills its box, as in the engine: `contain` shows all of it,
+ * `cover` fills the box and crops the overflow, `stretch` distorts to fit. */
+export type ImageFit = "contain" | "cover" | "stretch";
+export type ImageFormat = "png" | "jpeg" | "svg";
+
+/** A logo or photo uploaded to the Studio server (see apps/studio-server/src/uploads.rs). */
+export interface ImageElement extends BaseElement {
+  type: "image";
+  /** Template asset path of the upload, `uploads/<hash>.<ext>`. */
+  src: string;
+  format: ImageFormat;
+  /** The file name the author uploaded, for display only. */
+  name: string;
+  /** Intrinsic size: pixels for PNG and JPEG, points for SVG. */
+  naturalW: number;
+  naturalH: number;
+  fit: ImageFit;
+  /** Resizing keeps the box's proportions. */
+  keepAspect: boolean;
+}
+
+export type StudioElement = TextElement | LineElement | RectElement | QrElement | ImageElement;
 
 export interface DataTable {
   source: string;
@@ -79,6 +100,7 @@ export type FixAction =
   | { kind: "moveInside"; elementId: string }
   | { kind: "moveIntoSafe"; elementId: string }
   | { kind: "makeSquare"; elementId: string }
+  | { kind: "fitResolution"; elementId: string; dpi: number }
   | { kind: "delete"; elementId: string }
   | { kind: "openData" };
 

@@ -1,4 +1,5 @@
 /** Client for the Studio server (apps/studio-server). */
+import type { UploadedImage } from "./model/image";
 import type { Job } from "./model/template";
 import type { Project } from "./model/types";
 
@@ -99,6 +100,13 @@ export async function loadProject(id: string): Promise<StoredProject> {
 
 export async function saveProject(project: Project): Promise<StoredProject> {
   return (await request(`/api/projects/${encodeURIComponent(project.id)}`, { method: "PUT", body: JSON.stringify({ project }) })).json();
+}
+
+/** Upload a logo or photo to a saved project. The server identifies the file
+ * from its bytes, so the browser's type is only a hint. */
+export async function uploadImage(projectId: string, file: Blob): Promise<UploadedImage> {
+  const init = { method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } };
+  return (await request(`/api/projects/${encodeURIComponent(projectId)}/uploads`, init)).json();
 }
 
 export async function deleteProject(id: string): Promise<void> {

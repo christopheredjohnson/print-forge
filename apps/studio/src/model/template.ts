@@ -1,5 +1,6 @@
 /** Conversion from the Studio model to a Print Forge template and dataset. */
 import { geometry } from "./geometry";
+import { UPLOAD_PREFIX, usesUploads } from "./image";
 import { recordObject, requiredFields } from "./project";
 import { toCsv } from "./csv";
 import { round } from "./units";
@@ -54,6 +55,12 @@ export function exportElement(el: StudioElement, frameH: number): TemplateJson {
     }
     case "qr":
       return { type: "qr_code", position: position(el.h), value: el.value, error_correction: "medium", color: hex(el.color), background: "#FFFFFF" };
+    case "image": {
+      // PNG and JPEG are `image` elements; SVGs stay vector as `svg` elements.
+      const out: TemplateJson = { type: el.format === "svg" ? "svg" : "image", position: position(el.h), source: el.src };
+      if (el.fit !== "contain") out.fit = el.fit;
+      return out;
+    }
   }
 }
 
@@ -121,6 +128,8 @@ export interface Job {
   template: TemplateJson;
   rows: Row[];
   print_ready: boolean;
+  /** Whose uploads `uploads/…` image paths name; sent only when the design has images. */
+  project?: string;
 }
 
 /** Cards go to commercial printers, so they default to print-ready (PDF/X-4); labels print in the office. */
@@ -129,7 +138,9 @@ export function defaultPrintReady(project: Project): boolean {
 }
 
 export function buildJob(project: Project, options: { printReady?: boolean; records?: number[] } = {}): Job {
-  return { template: buildTemplate(project), rows: buildRows(project, options.records), print_ready: options.printReady ?? false };
+  const job: Job = { template: buildTemplate(project), rows: buildRows(project, options.records), print_ready: options.printReady ?? false };
+  if (usesUploads(project)) job.project = project.id;
+  return job;
 }
 
 export function slug(text: string): string {
@@ -144,8 +155,10 @@ export function datasetFile(project: Project): { name: string; text: string; typ
 export function cliCommand(project: Project, printReady: boolean): string {
   const t = `examples/${slug(project.name)}.json`;
   const d = `examples/${datasetFile(project).name}`;
+  const images = [...new Set(project.elements.flatMap((e) => (e.type === "image" ? [e.src.slice(UPLOAD_PREFIX.length)] : [])))];
   return [
     "# Save both downloads into examples/ so font paths resolve.",
+    ...(images.length ? [`# Save the images (${images.join(", ")}) into examples/uploads/.`] : []),
     `cargo run -- validate ${t} --dataset ${d}`,
     `cargo run -- render ${t} ${d} output/pdf/${slug(project.name)}.pdf${printReady ? " --print-ready" : ""}`,
   ].join("\n");

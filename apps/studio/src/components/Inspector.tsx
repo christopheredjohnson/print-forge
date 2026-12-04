@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
-import { contentSelection, duplicateElement, insertField, removeElement } from "../actions";
+import { useEffect, useRef, useState } from "react";
+import { contentSelection, duplicateElement, IMAGE_ACCEPT, insertField, removeElement, replaceImage } from "../actions";
 import { sizeLabel } from "../model/geometry";
+import { effectiveDpi, imageUrl, PRINT_DPI } from "../model/image";
 import { describeElement } from "../model/project";
 import { formatLength, parseLength, SNAP } from "../model/units";
-import type { StudioElement, TextOverflow } from "../model/types";
+import type { ImageElement, ImageFit, StudioElement, TextOverflow } from "../model/types";
 import { useEditor } from "../store";
 
 /** A text input that commits on blur or Enter, so typing doesn't flood undo history. */
@@ -89,6 +90,62 @@ function ContentEditor({ el }: { el: StudioElement & { value: string } }) {
   );
 }
 
+const FIT_LABELS: Record<ImageFit, { label: string; title: string }> = {
+  contain: { label: "Fit", title: "Show the whole image inside the box" },
+  cover: { label: "Fill", title: "Fill the box and crop what doesn't fit" },
+  stretch: { label: "Stretch", title: "Stretch the image to the box's shape" },
+};
+
+function ImageSettings({ el, projectId, update }: { el: ImageElement; projectId: string; update: (prop: string, mutate: (target: StudioElement) => void) => void }) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const dpi = effectiveDpi(el);
+  const natural = el.format === "svg" ? "Vector (SVG) · sharp at any size" : `${el.naturalW} × ${el.naturalH} px · ${Math.round(dpi ?? 0)} DPI at this size`;
+  return (
+    <>
+      <div className="image-thumb">
+        <img src={imageUrl(projectId, el.src)} alt="" />
+        <div className="meta">
+          <strong title={el.name}>{el.name}</strong>
+          <span className={dpi !== null && dpi < PRINT_DPI ? "warn-text" : "muted"}>{natural}</span>
+        </div>
+      </div>
+      <button className="small" disabled={el.locked} onClick={() => fileInput.current?.click()}>Replace image…</button>
+      <input
+        ref={fileInput}
+        type="file"
+        accept={IMAGE_ACCEPT}
+        hidden
+        aria-label="Replacement image file"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void replaceImage(el.id, file);
+        }}
+      />
+      <label className="field">Fit in box</label>
+      <div className="seg" role="group" aria-label="Fit">
+        {(Object.keys(FIT_LABELS) as ImageFit[]).map((fit) => (
+          <button key={fit} className={el.fit === fit ? "on" : ""} title={FIT_LABELS[fit].title} onClick={() => update("fit", (t) => t.type === "image" && (t.fit = fit))}>
+            {FIT_LABELS[fit].label}
+          </button>
+        ))}
+      </div>
+      <label style={{ display: "block", marginTop: 10, fontSize: 13 }}>
+        <input
+          type="checkbox"
+          checked={el.keepAspect}
+          onChange={(e) => update("keepAspect", (t) => {
+            if (t.type !== "image") return;
+            t.keepAspect = e.target.checked;
+            // Re-locking snaps the box back to the image's own shape.
+            if (t.keepAspect) t.h = (t.w * t.naturalH) / t.naturalW;
+          })}
+        /> Keep proportions <span className="muted small-text">(⇧ while resizing switches)</span>
+      </label>
+    </>
+  );
+}
+
 export function Inspector() {
   const project = useEditor((s) => s.project)!;
   const { selected, units, change } = useEditor();
@@ -129,8 +186,13 @@ export function Inspector() {
             change((p) => {
               const target = p.elements.find((x) => x.id === el.id);
               if (!target) return;
+              const ratio = target.h / target.w;
               target[key] = key === "w" || key === "h" ? Math.max(SNAP, inches) : inches;
               if (target.type === "qr" && key === "w") target.h = target.w;
+              if (target.type === "image" && target.keepAspect && ratio > 0) {
+                if (key === "w") target.h = target.w * ratio;
+                if (key === "h") target.w = target.h / ratio;
+              }
             }, "geometry_typed", { prop: key });
           }}
         />
@@ -216,6 +278,8 @@ export function Inspector() {
           </div>
         </div>
       )}
+
+      {el.type === "image" && <ImageSettings el={el} projectId={project.id} update={update} />}
 
       {el.type === "qr" && (
         <>

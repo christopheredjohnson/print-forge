@@ -53,7 +53,13 @@ function DesignStage({ issues, available }: { issues: Issue[]; available: number
         } else {
           el.w = Math.max(SNAP, s(d.orig.w + dx));
           if (el.type === "qr") el.h = el.w;
-          else if (el.type !== "line") el.h = Math.max(SNAP, s(d.orig.h + dy));
+          // Images keep their proportions unless unlocked in the inspector or ⇧ is held.
+          else if (el.type === "image" && el.keepAspect !== e.shiftKey) {
+            const ratio = d.orig.h / d.orig.w;
+            const w = Math.max(SNAP, Math.abs(dx) >= Math.abs(dy) ? s(d.orig.w + dx) : s(d.orig.h + dy) / ratio);
+            el.w = w;
+            el.h = w * ratio;
+          } else if (el.type !== "line") el.h = Math.max(SNAP, s(d.orig.h + dy));
         }
       });
     };

@@ -21,6 +21,9 @@ export function newElement(type: ElementType, g: Geometry, extra: Partial<Studio
       const size = Math.min(0.75, g.h - 2 * g.safe);
       return { ...base, type, x: g.w - g.safe - size, y: g.h - g.safe - size, w: size, h: size, value: "https://example.com", color: "#1d2330", ...extra } as StudioElement;
     }
+    case "image":
+      // The upload (src, format, name, natural size) always comes in `extra`.
+      return { ...base, type, w: 1, h: 1, src: "", format: "png", name: "", naturalW: 1, naturalH: 1, fit: "contain", keepAspect: true, ...extra } as StudioElement;
   }
 }
 
@@ -79,6 +82,7 @@ export function describeElement(el: StudioElement): string {
     const text = el.value.replace(/\n/g, " ");
     return `Text “${text.slice(0, 28)}${text.length > 28 ? "…" : ""}”`;
   }
+  if (el.type === "image") return `Image “${el.name.length > 28 ? `${el.name.slice(0, 28)}…` : el.name}”`;
   return { line: "Line", rect: "Box", qr: "QR code" }[el.type];
 }
 
