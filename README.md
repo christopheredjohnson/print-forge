@@ -360,6 +360,16 @@ and other assets referenced by templates (default `examples`), and
 `--project-dir` (default `output/studio-projects`). Research and session
 material for the Studio MVP is in [docs/studio](docs/studio/README.md).
 
+Text can be set in one of six bundled font families, each with regular, bold,
+italic and bold italic: Liberation Sans (the default; it has Helvetica's
+widths), Poppins, PT Sans, PT Serif, Barlow Condensed and IBM Plex Mono. All
+are under the SIL Open Font License; the files and licences are in
+[examples/assets/fonts](examples/assets/fonts/README.md), and the editor's
+catalog is `apps/studio/src/model/fonts.json`. Exported templates declare only
+the families and styles a design uses, as `assets/fonts/<family>/<file>.ttf`
+paths under `--asset-dir`, and print-ready PDFs embed them. The editor loads
+the same files for its canvas from `GET /api/fonts/{family}/{file}`.
+
 Images authors add are uploaded with `POST /api/projects/{id}/uploads` (the
 request body is the file, at most 10 MB and 40 megapixels; the type is taken
 from the bytes) and served back from `GET /api/projects/{id}/uploads/{name}`.

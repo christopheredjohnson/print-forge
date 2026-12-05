@@ -21,8 +21,11 @@ interface BaseElement {
 export interface TextElement extends BaseElement {
   type: "text";
   value: string;
+  /** Id of a family in the font catalog (model/fonts.json). */
+  fontFamily: string;
   fontSize: number;
   bold: boolean;
+  italic: boolean;
   align: TextAlign;
   color: string;
   overflow: TextOverflow;
@@ -101,6 +104,8 @@ export type FixAction =
   | { kind: "moveIntoSafe"; elementId: string }
   | { kind: "makeSquare"; elementId: string }
   | { kind: "fitResolution"; elementId: string; dpi: number }
+  | { kind: "fontStyle"; elementId: string; bold: boolean; italic: boolean }
+  | { kind: "defaultFont"; elementId: string }
   | { kind: "delete"; elementId: string }
   | { kind: "openData" };
 

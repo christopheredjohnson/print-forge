@@ -29,7 +29,8 @@ that sign-off.
 | Create project | Choose *Business cards* or *Sheet labels*, then a size or stock and *Blank* or *Starter layout*. | `document.width/height/bleed`; labels become a grid `repeater` of one label-sized `group`, with the stock's gutters as `gap_x`/`gap_y` and each data column declared as an item field. |
 | Add elements | Text, Line, Box, QR code, Image from the left panel; drag to move, corner handle to resize, arrow keys nudge (⇧ for 1/8 in), snap to 1/32 in (⌥ disables). | `text`, `line`, `rectangle`, `qr_code`, `image`, `svg`. |
 | Add a logo or photo | *Image* opens a file picker for a PNG, JPEG or SVG (up to 10 MB). The file is uploaded to the project and placed at the top-left of the safe area in its own proportions, as large as prints at 300 DPI up to 1¼ in. The inspector shows the file, its pixel size and DPI at the current size, *Replace image…*, *Fit in box* (*Fit* / *Fill* / *Stretch*) and *Keep proportions* (on by default; ⇧ while dragging the handle switches it). The same element works on a card and inside a label. | `image` (PNG, JPEG) or `svg` with `source: "uploads/<hash>.<ext>"` and `fit` `contain` / `cover` / `stretch`; the job names its `project` so the server can resolve uploads. |
-| Edit elements | Right-hand inspector: content, size, color, alignment, bold, "When text doesn't fit", and numeric Left/Top/Width/Height in inches or mm from the **top-left of the trimmed card or label**. | Studio converts top-left to the engine's lower-left origin and to points on export. |
+| Choose a font | Text has a *Font* picker listing each family in its own face (Liberation Sans, Poppins, PT Sans, PT Serif, Barlow Condensed, IBM Plex Mono), with *Bold* and *Italic* below it. New text and projects saved before fonts were choosable use Liberation Sans, which has Helvetica's widths. The canvas draws and measures with the same font files the PDF embeds. A font change is one undo step. | `fonts[]` declares only the families and styles the design uses (`regular` always, as the schema requires); each `text` gets `font` and `font_style` (`bold`, `italic`, `bold_italic`). |
+| Edit elements | Right-hand inspector: content, font, size, color, alignment, bold, italic, "When text doesn't fit", and numeric Left/Top/Width/Height in inches or mm from the **top-left of the trimmed card or label**. | Studio converts top-left to the engine's lower-left origin and to points on export. |
 | Bind data | Load a CSV (first row = headings). Field chips insert `{{field}}` into the selected text at the cursor, or create a new text box when nothing is selected. | `fields[]` (cards); collection field `labels` (labels). |
 | Preview records | Record bar under the canvas: previous/next, a dot per record (red = error), and *Show data* / *Show field names*. Labels add a *Sheet* view that places every record on the stock. | Same resolution rules as `{{field}}` substitution. |
 | Validate | 300 ms after each edit the editor sends the job to the Studio server, which runs it through `print_forge_application::render` as a dry run (the same pipeline as `print-forge render`): it validates the template and every record, lays each record out, and runs PDF preflight (print-ready for cards). The *Checks* drawer shows the results in plain language with fix buttons (*Shrink text to fit*, *Edit record*, *Allow empty*, *Move inside*, *Move into safe area*, *Make square*, *Resize for 300 DPI*), plus Studio-only checks (safe area, empty text, small QR codes, unknown fields, label images below 150 DPI). | Engine `validate` diagnostics (`element.outside_bleed`, `dataset.empty_required_field`, `qr_code.not_square`, …), layout failures such as text overflow, and PDF preflight failures such as an image below 300 DPI or a missing image file, mapped back to the element and record. |
@@ -55,8 +56,32 @@ On 2026-12-03 the editor was exercised end to end against the Studio server:
   labels the same PNG drew Studio's 150 DPI warning (*Resize for 150 DPI* and
   undo both worked); with the SVG the engine rendered 12 labels with the logo
   on each. Both projects reopened from the server with their images.
+- Fonts (2026-12-04, production build): on the starter business card the name
+  set in PT Serif bold italic and the title in Barlow Condensed italic showed
+  on the canvas, and the narrower title cleared the engine's overflow error
+  for record 2. The print-ready PDF embedded exactly PT Serif Bold Italic,
+  Barlow Condensed Italic and Liberation Sans. On 30-up labels, Poppins bold
+  italic names and an IBM Plex Mono address showed in the Design and Sheet
+  views, and the PDF embedded those two fonts. Undo stepped back through the
+  italic and font changes one at a time.
 - Earlier, with the single-file prototype, a 2-up shipping stock with a column
   gutter rendered 12 labels on 2 sheets of 10 through the CLI.
+
+## Fonts
+
+- **Set.** Six OFL families from `examples/assets/fonts/`, each with all four
+  styles. The catalog (`apps/studio/src/model/fonts.json`) is shared with the
+  Studio server's API tests, which check and render every family and style
+  print-ready. Fonts are not uploadable.
+- **Preview.** The editor adds an `@font-face` rule per file, served by the
+  Studio server from `--asset-dir`; the browser downloads a face only when
+  text uses it, and the canvas re-measures once it arrives.
+- **No substitution.** If a family lacks a style, its toggle is disabled. A
+  saved design that still asks for that style, or for a font Studio doesn't
+  have, gets an error in the Checks drawer (*Use Bold*, *Use Regular*, *Use
+  Liberation Sans* …) and blocks export. Studio never falls back to a built-in
+  PDF font, which print-ready preflight would reject anyway.
+- **Not yet.** Uploaded fonts, letter-spacing and line-height controls.
 
 ## Images
 
@@ -85,8 +110,8 @@ On 2026-12-03 the editor was exercised end to end against the Studio server:
 
 - QR codes show a placeholder pattern on the canvas; the engine encodes the
   real value in the PDF.
-- The canvas uses the browser's Helvetica/Arial and approximates engine line
-  breaking. Overflow errors come from the engine, so the Checks drawer is
+- The canvas draws text with the same font files as the PDF but approximates
+  engine line breaking. Overflow errors come from the engine, so the Checks drawer is
   authoritative, but a borderline label may look as though it fits on the
   canvas while the engine reports overflow (or the reverse).
 - One user at a time: the server has no accounts and no conflict handling.

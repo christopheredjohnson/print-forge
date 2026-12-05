@@ -12,7 +12,10 @@
 //! - `uploads/<file>` names an image the author uploaded to the job's project
 //!   (see [`uploads`]). Uploads live next to the project, in
 //!   `<project-dir>/<id>.uploads/`, and are deleted with it.
-//! - Every other relative path (fonts today) resolves against `--asset-dir`.
+//! - Every other relative path resolves against `--asset-dir`. Studio's font
+//!   catalog (`apps/studio/src/model/fonts.json`) names files under
+//!   `assets/fonts/`, which [`fonts`] also serves to the editor for its
+//!   `@font-face` rules.
 //!
 //! A job that refers to uploads names its project. The server then collects
 //! every asset the template refers to, from both places, into an
@@ -21,6 +24,7 @@
 //! escape either directory. Jobs without uploads resolve against
 //! `--asset-dir` directly, as before.
 
+mod fonts;
 mod uploads;
 
 use std::{
@@ -92,6 +96,7 @@ pub fn router(config: StudioConfig) -> Router {
             post(uploads::upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
         .route("/api/projects/{id}/uploads/{name}", get(uploads::serve))
+        .route("/api/fonts/{family}/{file}", get(fonts::serve))
         .route("/api/{*rest}", any(api_not_found))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(state);
@@ -770,7 +775,9 @@ mod tests {
 
     #[test]
     fn only_relative_paths_inside_the_asset_dir_are_allowed() {
-        assert!(is_contained("assets/fonts/Helvetica.ttf"));
+        assert!(is_contained(
+            "assets/fonts/liberation-sans/LiberationSans-Regular.ttf"
+        ));
         assert!(is_contained("./logo.png"));
         assert!(!is_contained("../secrets.txt"));
         assert!(!is_contained("assets/../../etc/passwd"));

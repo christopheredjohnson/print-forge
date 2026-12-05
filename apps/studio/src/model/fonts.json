@@ -1,0 +1,68 @@
+[
+  {
+    "id": "liberation-sans",
+    "name": "Liberation Sans",
+    "fallback": "Helvetica, Arial, sans-serif",
+    "files": {
+      "regular": "assets/fonts/liberation-sans/LiberationSans-Regular.ttf",
+      "bold": "assets/fonts/liberation-sans/LiberationSans-Bold.ttf",
+      "italic": "assets/fonts/liberation-sans/LiberationSans-Italic.ttf",
+      "bold_italic": "assets/fonts/liberation-sans/LiberationSans-BoldItalic.ttf"
+    }
+  },
+  {
+    "id": "poppins",
+    "name": "Poppins",
+    "fallback": "sans-serif",
+    "files": {
+      "regular": "assets/fonts/poppins/Poppins-Regular.ttf",
+      "bold": "assets/fonts/poppins/Poppins-Bold.ttf",
+      "italic": "assets/fonts/poppins/Poppins-Italic.ttf",
+      "bold_italic": "assets/fonts/poppins/Poppins-BoldItalic.ttf"
+    }
+  },
+  {
+    "id": "pt-sans",
+    "name": "PT Sans",
+    "fallback": "sans-serif",
+    "files": {
+      "regular": "assets/fonts/pt-sans/PT_Sans-Web-Regular.ttf",
+      "bold": "assets/fonts/pt-sans/PT_Sans-Web-Bold.ttf",
+      "italic": "assets/fonts/pt-sans/PT_Sans-Web-Italic.ttf",
+      "bold_italic": "assets/fonts/pt-sans/PT_Sans-Web-BoldItalic.ttf"
+    }
+  },
+  {
+    "id": "pt-serif",
+    "name": "PT Serif",
+    "fallback": "Georgia, serif",
+    "files": {
+      "regular": "assets/fonts/pt-serif/PT_Serif-Web-Regular.ttf",
+      "bold": "assets/fonts/pt-serif/PT_Serif-Web-Bold.ttf",
+      "italic": "assets/fonts/pt-serif/PT_Serif-Web-Italic.ttf",
+      "bold_italic": "assets/fonts/pt-serif/PT_Serif-Web-BoldItalic.ttf"
+    }
+  },
+  {
+    "id": "barlow-condensed",
+    "name": "Barlow Condensed",
+    "fallback": "\"Arial Narrow\", sans-serif",
+    "files": {
+      "regular": "assets/fonts/barlow-condensed/BarlowCondensed-Regular.ttf",
+      "bold": "assets/fonts/barlow-condensed/BarlowCondensed-Bold.ttf",
+      "italic": "assets/fonts/barlow-condensed/BarlowCondensed-Italic.ttf",
+      "bold_italic": "assets/fonts/barlow-condensed/BarlowCondensed-BoldItalic.ttf"
+    }
+  },
+  {
+    "id": "ibm-plex-mono",
+    "name": "IBM Plex Mono",
+    "fallback": "Menlo, monospace",
+    "files": {
+      "regular": "assets/fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf",
+      "bold": "assets/fonts/ibm-plex-mono/IBMPlexMono-Bold.ttf",
+      "italic": "assets/fonts/ibm-plex-mono/IBMPlexMono-Italic.ttf",
+      "bold_italic": "assets/fonts/ibm-plex-mono/IBMPlexMono-BoldItalic.ttf"
+    }
+  }
+]

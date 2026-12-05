@@ -1,4 +1,6 @@
 import { memo, useState, type CSSProperties, type ReactNode } from "react";
+import { useFontsLoaded } from "../fontLoading";
+import { cssFamily } from "../model/fonts";
 import { imageUrl } from "../model/image";
 import { fitText } from "../model/textFit";
 import { resolveTokens, splitTokens } from "../model/tokens";
@@ -63,6 +65,8 @@ function textContent(value: string, record: Record<string, string> | null, showF
 }
 
 export const ElementView = memo(function ElementView({ el, ppi, ox, oy, record, showFields = false, interactive = false, selected = false, problem = false }: Props) {
+  // Text is measured with the loaded font; draw again when fonts finish loading.
+  useFontsLoaded();
   const left = (ox + el.x) * ppi;
   const top = (oy + el.y) * ppi;
   const classes = ["el", el.type];
@@ -75,7 +79,7 @@ export const ElementView = memo(function ElementView({ el, ppi, ox, oy, record, 
   switch (el.type) {
     case "text": {
       const size = showFields ? el.fontSize : fitText(el, resolveTokens(el.value, record)).size;
-      Object.assign(style, { color: el.color, fontWeight: el.bold ? 700 : 400, textAlign: el.align, fontSize: (size / 72) * ppi });
+      Object.assign(style, { color: el.color, fontFamily: cssFamily(el.fontFamily), fontWeight: el.bold ? 700 : 400, fontStyle: el.italic ? "italic" : "normal", textAlign: el.align, fontSize: (size / 72) * ppi });
       if (el.overflow === "clip") style.overflow = "hidden";
       body = textContent(el.value, record, showFields, interactive);
       break;

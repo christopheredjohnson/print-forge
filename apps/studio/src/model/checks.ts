@@ -1,10 +1,11 @@
 /** Turns the engine's verdict plus Studio-only checks into author-facing issues. */
 import type { CheckResponse, Diagnostic } from "../api";
+import { DEFAULT_FONT, fontFamily, fontStyle, hasStyle, styleName, textStyle } from "./fonts";
 import { geometry } from "./geometry";
 import { effectiveDpi, OFFICE_DPI, sizeAtDpi } from "./image";
 import { describeElement, recordCount, recordName, usedFields } from "./project";
 import { formatLength } from "./units";
-import type { Fix, ImageElement, Issue, Project, StudioElement } from "./types";
+import type { Fix, ImageElement, Issue, Project, StudioElement, TextElement } from "./types";
 
 const EPS = 1e-6;
 
@@ -127,7 +128,10 @@ function imageIssue(project: Project, d: Diagnostic): Issue | undefined {
   return undefined;
 }
 
-export function engineIssues(project: Project, response: CheckResponse, hasUnknownFields: boolean): Issue[] {
+/** The engine's message when a template names an undeclared font or style. */
+const FONT_LAYOUT_ERROR = /font family .* (does not declare its|is not declared)/;
+
+export function engineIssues(project: Project, response: CheckResponse, hasUnknownFields: boolean, hasFontIssues = false): Issue[] {
   const issues = response.diagnostics.map((d, n) => templateIssue(project, d, n));
   for (const row of response.rows) {
     for (const d of row.diagnostics) {
@@ -148,6 +152,8 @@ export function engineIssues(project: Project, response: CheckResponse, hasUnkno
     if (!layout) continue;
     // An unknown field is already reported, with a clearer message, by Studio.
     if (hasUnknownFields && layout.message.startsWith("template variable is missing")) continue;
+    // So is a font or style the catalog doesn't have.
+    if (hasFontIssues && FONT_LAYOUT_ERROR.test(layout.message)) continue;
     const record = project.kind === "card" ? row.row_index : layout.item_index;
     const el = elementForPath(project, layout.element_path);
     const where = record !== undefined ? recordName(project, record) : "this job";
@@ -185,6 +191,32 @@ function officeResolutionIssue(project: Project, el: ImageElement): Issue | unde
   };
 }
 
+/** A font the catalog doesn't have, or a style its family lacks. Exporting
+ * either would fail in the engine; Studio never substitutes another font,
+ * since a built-in PDF font would also fail print-ready preflight. */
+export function fontIssue(el: TextElement): Issue | undefined {
+  const { family, style, available } = textStyle(el);
+  if (available) return undefined;
+  const what = describeElement(el);
+  if (!family) {
+    const fallback = fontFamily(DEFAULT_FONT)!;
+    return {
+      key: `font:unknown:${el.id}`, severity: "error", code: "font.unavailable",
+      message: `${what} uses the font “${el.fontFamily}”, which this Studio doesn't have. Choose another font.`,
+      source: "studio", elementId: el.id, fixes: [{ label: `Use ${fallback.name}`, action: { kind: "defaultFont", elementId: el.id } }],
+    };
+  }
+  const options: Fix[] = ([[el.bold, false], [false, el.italic], [false, false]] as const)
+    .filter(([bold, italic]) => (bold !== el.bold || italic !== el.italic) && hasStyle(family, fontStyle(bold, italic)))
+    .map(([bold, italic]) => ({ label: `Use ${styleName(fontStyle(bold, italic))}`, action: { kind: "fontStyle", elementId: el.id, bold, italic } }));
+  const unique = options.filter((fix, i) => options.findIndex((other) => other.label === fix.label) === i);
+  return {
+    key: `font:style:${el.id}`, severity: "error", code: "font.style_unavailable",
+    message: `${what}: ${family.name} has no ${styleName(style)} style. Turn off ${el.italic ? "italic" : "bold"} or choose another font.`,
+    source: "studio", elementId: el.id, fixes: unique,
+  };
+}
+
 /** Checks the engine does not make: print-safety hints, empty content, and
  * fields used on the design that aren't in the data. */
 export function studioIssues(project: Project): Issue[] {
@@ -212,6 +244,10 @@ export function studioIssues(project: Project): Issue[] {
         message: `${describeElement(el)} is outside the safe area and may be trimmed off.`,
         source: "studio", elementId: el.id, fixes: [{ label: "Move into safe area", action: { kind: "moveIntoSafe", elementId: el.id } }],
       });
+    }
+    if (el.type === "text") {
+      const font = fontIssue(el);
+      if (font) issues.push(font);
     }
     if (el.type === "text" && !el.value.trim()) {
       issues.push({ key: `emptytext:${el.id}`, severity: "warning", code: "text.empty", message: "A text box has no content.", source: "studio", elementId: el.id, fixes: [{ label: "Delete it", action: { kind: "delete", elementId: el.id } }] });
@@ -246,9 +282,10 @@ export function studioIssues(project: Project): Issue[] {
 export function allIssues(project: Project, checked: Project | null, response: CheckResponse | null): Issue[] {
   const studio = studioIssues(project);
   const hasUnknown = studio.some((i) => i.code === "field.unknown");
+  const hasFontIssues = studio.some((i) => i.code.startsWith("font."));
   const liveIds = new Set(project.elements.map((e) => e.id));
   const engine = response && checked
-    ? engineIssues(checked, response, hasUnknown).filter((i) => !i.elementId || liveIds.has(i.elementId))
+    ? engineIssues(checked, response, hasUnknown, hasFontIssues).filter((i) => !i.elementId || liveIds.has(i.elementId))
     : [];
   const seen = new Set<string>();
   return [...studio, ...engine]

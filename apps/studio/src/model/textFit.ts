@@ -1,9 +1,14 @@
 /** Browser-side text measurement, used only to draw the preview (shrunk font
  * sizes, wrapping). Whether text fits is decided by the engine check. */
+import { cssFamily } from "./fonts";
 import type { TextElement } from "./types";
 
-export const FONT_STACK = "Helvetica, Arial, sans-serif";
 const LINE_HEIGHT = 1.2;
+
+/** A CSS `font` shorthand for the element's family and style. */
+export function cssFont(el: Pick<TextElement, "fontFamily" | "bold" | "italic">, size: number): string {
+  return `${el.italic ? "italic " : ""}${el.bold ? "bold " : ""}${size}px ${cssFamily(el.fontFamily)}`;
+}
 
 let context: CanvasRenderingContext2D | null | undefined;
 function measure(): CanvasRenderingContext2D | null {
@@ -11,8 +16,8 @@ function measure(): CanvasRenderingContext2D | null {
   return context;
 }
 
-function lineCount(ctx: CanvasRenderingContext2D, text: string, size: number, bold: boolean, width: number): number {
-  ctx.font = `${bold ? "bold " : ""}${size}px ${FONT_STACK}`; // units cancel out: px here stand for pt
+function lineCount(ctx: CanvasRenderingContext2D, el: TextElement, text: string, size: number, width: number): number {
+  ctx.font = cssFont(el, size); // units cancel out: px here stand for pt
   let lines = 0;
   for (const paragraph of text.split("\n")) {
     let line = "";
@@ -42,7 +47,7 @@ export function fitText(el: TextElement, text: string): { size: number; fits: bo
   if (!ctx) return { size: el.fontSize, fits: true };
   const widthPt = el.w * 72;
   const heightPt = el.h * 72;
-  const fits = (size: number) => lineCount(ctx, text, size, el.bold, widthPt) * size * LINE_HEIGHT <= heightPt + 0.5;
+  const fits = (size: number) => lineCount(ctx, el, text, size, widthPt) * size * LINE_HEIGHT <= heightPt + 0.5;
   if (fits(el.fontSize)) return { size: el.fontSize, fits: true };
   if (el.overflow === "shrink") {
     for (let size = el.fontSize - 0.25; size >= 4; size -= 0.25) if (fits(size)) return { size, fits: true };

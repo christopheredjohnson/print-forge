@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { DEFAULT_FONT } from "./model/fonts";
 import { geometry } from "./model/geometry";
 import { effectiveDpi, sizeAtDpi } from "./model/image";
 import { recordCount } from "./model/project";
@@ -191,6 +192,18 @@ export const useEditor = create<EditorState>()((set, get) => ({
           const dpi = el.type === "image" ? effectiveDpi(el) : null;
           if (el.type !== "image" || dpi === null || dpi >= action.dpi) return;
           Object.assign(el, sizeAtDpi(el, dpi, action.dpi));
+        });
+        return;
+      case "fontStyle":
+        withElement(action.elementId, (el) => {
+          if (el.type !== "text") return;
+          el.bold = action.bold;
+          el.italic = action.italic;
+        });
+        return;
+      case "defaultFont":
+        withElement(action.elementId, (el) => {
+          if (el.type === "text") el.fontFamily = DEFAULT_FONT;
         });
         return;
       case "moveInside":

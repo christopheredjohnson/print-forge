@@ -11,7 +11,7 @@ import { formatLength, parseLength } from "./units";
 
 const text = (over: Partial<TextElement>): TextElement => ({
   id: "t1", type: "text", x: 0.5, y: 0.25, w: 2, h: 0.3, locked: false,
-  value: "{{name}}", fontSize: 12, bold: false, align: "left", color: "#000000", overflow: "error", ...over,
+  value: "{{name}}", fontFamily: "liberation-sans", fontSize: 12, bold: false, italic: false, align: "left", color: "#000000", overflow: "error", ...over,
 });
 
 function cardProject(): Project {
