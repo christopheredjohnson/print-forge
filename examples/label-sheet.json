@@ -26,9 +26,9 @@
   ],
   "fonts": [
     {
-      "name": "Helvetica",
-      "regular": "assets/fonts/Helvetica.ttf",
-      "bold": "assets/fonts/Helvetica-Bold.ttf"
+      "name": "Liberation Sans",
+      "regular": "assets/fonts/liberation-sans/LiberationSans-Regular.ttf",
+      "bold": "assets/fonts/liberation-sans/LiberationSans-Bold.ttf"
     }
   ],
   "pages": [
@@ -43,7 +43,7 @@
             "height": { "value": 14, "unit": "points" }
           },
           "value": "PRINT FORGE / LABELS / {{batch}}",
-          "font": "Helvetica",
+          "font": "Liberation Sans",
           "font_style": "bold",
           "font_size": { "value": 9, "unit": "points" },
           "color": "#16324F"
@@ -86,7 +86,7 @@
                   "height": { "value": 14, "unit": "points" }
                 },
                 "value": "{{name}}",
-                "font": "Helvetica",
+                "font": "Liberation Sans",
                 "font_style": "bold",
                 "font_size": { "value": 10, "unit": "points" },
                 "overflow": "shrink",
@@ -101,7 +101,7 @@
                   "height": { "value": 28, "unit": "points" }
                 },
                 "value": "{{address}}\n{{city}}, {{state}} {{postal_code}}",
-                "font": "Helvetica",
+                "font": "Liberation Sans",
                 "font_size": { "value": 8, "unit": "points" },
                 "line_height": { "value": 10, "unit": "points" },
                 "overflow": "shrink",
@@ -116,7 +116,7 @@
                   "height": { "value": 9, "unit": "points" }
                 },
                 "value": "{{root.batch}} / label {{index}}",
-                "font": "Helvetica",
+                "font": "Liberation Sans",
                 "font_size": { "value": 6, "unit": "points" },
                 "color": "#829AB1"
               }
