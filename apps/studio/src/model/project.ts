@@ -1,6 +1,7 @@
+import { DEFAULT_FONT } from "./fonts";
 import { geometry, type Geometry } from "./geometry";
 import { tokensIn } from "./tokens";
-import type { ElementType, Kind, Project, StudioElement } from "./types";
+import type { ElementType, Kind, Project, StudioElement, TextElement } from "./types";
 
 export const newId = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -12,7 +13,7 @@ export function newElement(type: ElementType, g: Geometry, extra: Partial<Studio
   const width = Math.min(2, g.w - 2 * g.safe);
   switch (type) {
     case "text":
-      return { ...base, type, w: width, h: 0.25, value: "Your text", fontSize: 10, bold: false, align: "left", color: "#1d2330", overflow: "error", ...extra } as StudioElement;
+      return { ...base, type, w: width, h: 0.25, value: "Your text", fontFamily: DEFAULT_FONT, fontSize: 10, bold: false, italic: false, align: "left", color: "#1d2330", overflow: "error", ...extra } as StudioElement;
     case "line":
       return { ...base, type, y: g.h / 2, w: width, h: 0, stroke: 0.75, color: "#2457c5", ...extra } as StudioElement;
     case "rect":
@@ -90,4 +91,17 @@ export function describeElement(el: StudioElement): string {
 export function isProject(value: unknown): value is Project {
   const p = value as Project;
   return !!p && p.version === 1 && typeof p.id === "string" && (p.kind === "card" || p.kind === "label") && Array.isArray(p.elements) && Array.isArray(p.optional);
+}
+
+/** Open a stored project, filling in settings added since it was saved:
+ * text saved before fonts were choosable used Helvetica-width sans, regular
+ * or bold. Returns null when the value isn't a Studio project. */
+export function migrateProject(value: unknown): Project | null {
+  if (!isProject(value)) return null;
+  const elements = value.elements.map((el) => {
+    if (el.type !== "text") return el;
+    const saved = el as Partial<TextElement> & typeof el;
+    return { ...saved, fontFamily: typeof saved.fontFamily === "string" ? saved.fontFamily : DEFAULT_FONT, italic: saved.italic === true };
+  });
+  return { ...value, elements };
 }

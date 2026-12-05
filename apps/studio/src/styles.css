@@ -92,7 +92,7 @@ aside.right { border-left: 1px solid var(--line); }
 .guide-label { position: absolute; font-size: 10px; color: var(--muted); white-space: nowrap; pointer-events: none; left: 0; top: -18px; }
 .el { position: absolute; user-select: none; }
 .interactive .el { cursor: move; }
-.el.text { line-height: 1.2; white-space: pre-wrap; word-break: break-word; font-family: Helvetica, Arial, sans-serif; overflow: hidden; }
+.el.text { line-height: 1.2; white-space: pre-wrap; word-break: break-word; overflow: hidden; }
 .interactive .el.text { overflow: visible; }
 .interactive .el:hover { outline: 1px solid #9bb7f0; }
 .el.sel { outline: 2px solid var(--accent) !important; }
@@ -150,3 +150,12 @@ pre.cmd { background: #1d2330; color: #e7ebf3; padding: 10px 12px; border-radius
 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #1d2330; color: #fff; padding: 8px 16px; border-radius: 8px; z-index: 70; font-size: 13px; }
 .center-msg { max-width: 460px; margin: 20vh auto; text-align: center; }
+
+/* Font picker: a combobox whose options are drawn in their own face. */
+.font-picker { position: relative; }
+.font-picker > button { width: 100%; text-align: left; padding: 5px 26px 5px 8px; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235d6677' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center; }
+.font-picker ul { position: absolute; z-index: 20; left: 0; min-width: 100%; width: max-content; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(29, 35, 48, .14); max-height: 280px; overflow: auto; }
+.font-picker li { padding: 6px 8px; white-space: nowrap; border-radius: 5px; font-size: 16px; cursor: pointer; }
+.font-picker li.active { background: var(--accent-soft); }
+.font-picker li[aria-selected="true"] { color: var(--accent); }
+.font-picker li[aria-selected="true"]::after { content: "✓"; float: right; margin-left: 12px; font-family: system-ui, sans-serif; font-size: 13px; }

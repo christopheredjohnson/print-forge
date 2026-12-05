@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -126,7 +127,7 @@ async fn check_locates_overflow_inside_a_repeater_item() {
         "name": "Labels",
         "document": { "width": { "value": 8.5, "unit": "inches" }, "height": { "value": 11, "unit": "inches" } },
         "fields": [{ "name": "labels", "field_type": "collection", "required": true }],
-        "fonts": [{ "name": "sans", "regular": "assets/fonts/Helvetica.ttf" }],
+        "fonts": [{ "name": "sans", "regular": "assets/fonts/liberation-sans/LiberationSans-Regular.ttf" }],
         "pages": [{ "elements": [{
             "type": "repeater", "source": "labels", "layout": "grid",
             "template": {
@@ -728,7 +729,7 @@ fn labels_template() -> Value {
         "name": "Labels",
         "document": { "width": inches(8.5), "height": inches(11.0) },
         "fields": [{ "name": "labels", "field_type": "collection", "required": true }],
-        "fonts": [{ "name": "sans", "regular": "assets/fonts/Helvetica.ttf" }],
+        "fonts": [{ "name": "sans", "regular": "assets/fonts/liberation-sans/LiberationSans-Regular.ttf" }],
         "pages": [{ "elements": [{
             "type": "repeater", "source": "labels", "layout": "grid",
             "template": {
@@ -742,4 +743,211 @@ fn labels_template() -> Value {
             }
         }]}]
     })
+}
+
+// ---------------------------------------------------------------------------
+// Fonts
+// ---------------------------------------------------------------------------
+
+/// Studio's font catalog, exactly as the editor imports it.
+fn font_catalog() -> Vec<Value> {
+    let text = include_str!("../../studio/src/model/fonts.json");
+    serde_json::from_str::<Value>(text)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+const STYLES: [&str; 4] = ["regular", "bold", "italic", "bold_italic"];
+
+/// A template `fonts` entry declaring every file of a catalog family.
+fn declared(family: &Value) -> Value {
+    let mut font = family["files"].clone();
+    font["name"] = family["name"].clone();
+    font
+}
+
+fn styled_text(font: &Value, style: &str, y: f64) -> Value {
+    json!({
+        "type": "text",
+        "position": { "x": inches(0.25), "y": inches(y), "width": inches(3.0), "height": inches(0.18) },
+        "value": "{{first_name}} Quick 0123",
+        "font": font,
+        "font_style": style,
+        "font_size": { "value": 8, "unit": "points" }
+    })
+}
+
+/// A business card with one line per catalog family and style.
+fn catalog_card() -> Value {
+    let catalog = font_catalog();
+    let mut elements = Vec::new();
+    let mut y = 1.75;
+    for family in &catalog {
+        for style in STYLES {
+            elements.push(styled_text(&family["name"], style, y));
+            y -= 0.07;
+        }
+    }
+    json!({
+        "schema_version": 1,
+        "name": "Fonts",
+        "document": { "width": inches(3.5), "height": inches(2.0), "bleed": inches(0.125) },
+        "fields": [{ "name": "first_name", "field_type": "text", "required": true }],
+        "fonts": catalog.iter().map(declared).collect::<Vec<_>>(),
+        "pages": [{ "elements": elements }]
+    })
+}
+
+/// Fonts embedded in a PDF, by their `/BaseFont` without the subset prefix
+/// (`font-0+PTSerif-BoldItalic` is `PTSerif-BoldItalic`).
+fn embedded_fonts(pdf: &[u8]) -> BTreeSet<String> {
+    let text = String::from_utf8_lossy(pdf);
+    text.match_indices("/BaseFont")
+        .filter_map(|(at, _)| {
+            let name = text[at + "/BaseFont".len()..]
+                .trim_start()
+                .strip_prefix('/')?;
+            let name: String = name
+                .chars()
+                .take_while(|c| !c.is_whitespace() && !"/<>[]()".contains(*c))
+                .collect();
+            Some(
+                name.split_once('+')
+                    .map_or(name.clone(), |(_, base)| base.to_owned()),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn every_catalog_file_exists_with_its_licence() {
+    let catalog = font_catalog();
+    assert!(catalog.len() >= 5, "a curated set of families");
+    for family in &catalog {
+        let files = family["files"].as_object().unwrap();
+        assert!(files.contains_key("regular"), "{family}");
+        let mut folders = BTreeSet::new();
+        for (style, path) in files {
+            assert!(STYLES.contains(&style.as_str()), "{style}");
+            let path = path.as_str().unwrap();
+            assert!(path.starts_with("assets/fonts/"), "{path}");
+            assert!(examples().join(path).is_file(), "{path} is missing");
+            folders.insert(std::path::Path::new(path).parent().unwrap().to_owned());
+        }
+        for folder in folders {
+            assert!(
+                examples().join(&folder).join("OFL.txt").is_file(),
+                "{} has no licence",
+                folder.display()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn checks_and_renders_every_catalog_family_and_style_print_ready() {
+    let (app, _) = app();
+    let job = json!({ "template": catalog_card(), "rows": [{ "first_name": "Ada" }], "print_ready": true });
+    let (status, body, _) = send(&app, Method::POST, "/api/check", Some(job.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        json_body(&body)["ok"],
+        true,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+
+    let (status, pdf, content_type) = send(&app, Method::POST, "/api/render", Some(job)).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&pdf));
+    assert_eq!(content_type, "application/pdf");
+    let fonts = embedded_fonts(&pdf);
+    assert_eq!(
+        fonts.len(),
+        font_catalog().len() * STYLES.len(),
+        "one embedded font per family and style: {fonts:?}"
+    );
+}
+
+#[tokio::test]
+async fn renders_labels_in_several_families_and_styles() {
+    let (app, _) = app();
+    let catalog = font_catalog();
+    let serif = catalog.iter().find(|f| f["id"] == "pt-serif").unwrap();
+    let condensed = catalog
+        .iter()
+        .find(|f| f["id"] == "barlow-condensed")
+        .unwrap();
+    let mut template = labels_template();
+    template["fonts"] = json!([declared(serif), declared(condensed)]);
+    let children = &mut template["pages"][0]["elements"][0]["template"]["children"];
+    children[0]["font"] = serif["name"].clone();
+    children[0]["font_style"] = json!("bold_italic");
+    children.as_array_mut().unwrap().push(json!({
+        "type": "text",
+        "position": { "x": inches(0.1), "y": inches(0.1), "width": inches(2.0), "height": inches(0.3) },
+        "value": "{{name}}", "font": condensed["name"], "font_style": "italic",
+        "font_size": { "value": 8, "unit": "points" }
+    }));
+    let job = json!({ "template": template, "rows": [{ "labels": [{ "name": "Ada" }, { "name": "Grace" }] }] });
+    let (status, pdf, _) = send(&app, Method::POST, "/api/render", Some(job)).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&pdf));
+    assert_eq!(embedded_fonts(&pdf).len(), 2, "{:?}", embedded_fonts(&pdf));
+}
+
+#[tokio::test]
+async fn a_style_the_template_does_not_declare_is_an_error_not_a_fallback() {
+    let (app, _) = app();
+    let mut template = catalog_card();
+    // Declare PT Serif without its italic, as Studio does for a family that lacks one.
+    let serif = template["fonts"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f["name"] == "PT Serif")
+        .unwrap();
+    serif.as_object_mut().unwrap().remove("italic");
+    for print_ready in [false, true] {
+        let job = json!({ "template": template, "rows": [{ "first_name": "Ada" }], "print_ready": print_ready });
+        let (status, body, _) = send(&app, Method::POST, "/api/check", Some(job.clone())).await;
+        assert_eq!(status, StatusCode::OK);
+        let check = json_body(&body);
+        assert_eq!(check["ok"], false);
+        let message = check["rows"][0]["layout"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("\"PT Serif\" does not declare its Italic variant"),
+            "{message}"
+        );
+        let (status, _, _) = send(&app, Method::POST, "/api/render", Some(job)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+}
+
+#[tokio::test]
+async fn serves_catalog_fonts_to_the_editor() {
+    let (app, _) = app();
+    for family in font_catalog() {
+        for path in family["files"].as_object().unwrap().values() {
+            let path = path.as_str().unwrap();
+            let uri = format!("/api/fonts/{}", path.strip_prefix("assets/fonts/").unwrap());
+            let (status, body, content_type) = send(&app, Method::GET, &uri, None).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            assert_eq!(content_type, "font/ttf");
+            assert_eq!(body, fixture(path), "{uri} serves the file the PDF embeds");
+        }
+    }
+    for uri in [
+        "/api/fonts/pt-sans/OFL.txt",
+        "/api/fonts/pt-sans/Missing.ttf",
+        "/api/fonts/pt-sans/..%2F..%2FCargo.toml",
+        "/api/fonts/%2E%2E/business-card.json",
+        "/api/fonts/.hidden/x.ttf",
+    ] {
+        let (status, body, _) = send(&app, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        if !body.is_empty() {
+            assert_eq!(json_body(&body)["error"]["code"], "font.not_found", "{uri}");
+        }
+    }
 }

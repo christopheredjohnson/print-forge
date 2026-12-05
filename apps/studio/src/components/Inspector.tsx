@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { contentSelection, duplicateElement, IMAGE_ACCEPT, insertField, removeElement, replaceImage } from "../actions";
+import { fontFamily, fontStyle, hasStyle, styleName } from "../model/fonts";
 import { sizeLabel } from "../model/geometry";
 import { effectiveDpi, imageUrl, PRINT_DPI } from "../model/image";
 import { describeElement } from "../model/project";
 import { formatLength, parseLength, SNAP } from "../model/units";
-import type { ImageElement, ImageFit, StudioElement, TextOverflow } from "../model/types";
+import type { ImageElement, ImageFit, StudioElement, TextElement, TextOverflow } from "../model/types";
 import { useEditor } from "../store";
+import { FontPicker } from "./FontPicker";
 
 /** A text input that commits on blur or Enter, so typing doesn't flood undo history. */
 function CommitInput({ id, value, onCommit, type = "number", step, min }: { id: string; value: string; onCommit: (text: string) => void; type?: string; step?: number; min?: number }) {
@@ -86,6 +88,32 @@ function ContentEditor({ el }: { el: StudioElement & { value: string } }) {
         <option value="">{columns.length ? "Insert field…" : "Load data to insert fields"}</option>
         {columns.map((c) => <option key={c} value={c}>{c}</option>)}
       </select>
+    </>
+  );
+}
+
+/** Font, bold and italic. A toggle that would ask for a style the family
+ * doesn't have is disabled; one already on stays switchable off. */
+function FontSettings({ el, update }: { el: TextElement; update: (prop: string, mutate: (target: StudioElement) => void) => void }) {
+  const family = fontFamily(el.fontFamily);
+  const toggle = (prop: "bold" | "italic", label: string) => {
+    const next = { bold: el.bold, italic: el.italic, [prop]: !el[prop] };
+    const style = fontStyle(next.bold, next.italic);
+    const unavailable = !el[prop] && (!family || !hasStyle(family, style));
+    return (
+      <label style={{ fontSize: 13, fontWeight: prop === "bold" ? 700 : undefined, fontStyle: prop === "italic" ? "italic" : undefined }} title={unavailable ? `${family?.name ?? "This font"} has no ${styleName(style)} style` : undefined} className={unavailable ? "muted" : undefined}>
+        <input type="checkbox" checked={el[prop]} disabled={unavailable} onChange={(e) => update(prop, (t) => t.type === "text" && (t[prop] = e.target.checked))} /> {label}
+      </label>
+    );
+  };
+  return (
+    <>
+      <label className="field" htmlFor="i-font">Font</label>
+      <FontPicker id="i-font" value={el.fontFamily} onChange={(id) => update("fontFamily", (t) => t.type === "text" && (t.fontFamily = id))} />
+      <div className="row" style={{ marginTop: 8, gap: 16 }}>
+        {toggle("bold", "Bold")}
+        {toggle("italic", "Italic")}
+      </div>
     </>
   );
 }
@@ -225,6 +253,7 @@ export function Inspector() {
 
       {el.type === "text" && (
         <>
+          <FontSettings el={el} update={update} />
           <div className="grid2">
             {points("i-size", "Size (pt)", el.fontSize, 4, (t, v) => t.type === "text" && (t.fontSize = v))}
             <div>
@@ -240,9 +269,6 @@ export function Inspector() {
                 </button>
               ))}
             </div>
-            <label style={{ fontSize: 13 }}>
-              <input type="checkbox" checked={el.bold} onChange={(e) => update("bold", (t) => t.type === "text" && (t.bold = e.target.checked))} /> Bold
-            </label>
           </div>
           <label className="field" htmlFor="i-overflow">When text doesn't fit</label>
           <select id="i-overflow" value={el.overflow} onChange={(e) => update("overflow", (t) => t.type === "text" && (t.overflow = e.target.value as TextOverflow))}>

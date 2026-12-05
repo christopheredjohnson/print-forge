@@ -8,10 +8,10 @@
   "fonts": [
     {
       "name": "Fixture Sans",
-      "regular": "assets/fonts/Helvetica.ttf",
-      "bold": "assets/fonts/Helvetica-Bold.ttf",
-      "italic": "assets/fonts/Helvetica-Oblique.ttf",
-      "bold_italic": "assets/fonts/Helvetica-BoldOblique.ttf"
+      "regular": "assets/fonts/liberation-sans/LiberationSans-Regular.ttf",
+      "bold": "assets/fonts/liberation-sans/LiberationSans-Bold.ttf",
+      "italic": "assets/fonts/liberation-sans/LiberationSans-Italic.ttf",
+      "bold_italic": "assets/fonts/liberation-sans/LiberationSans-BoldItalic.ttf"
     }
   ],
   "pages": [

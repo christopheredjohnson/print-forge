@@ -20,7 +20,7 @@
   "fonts": [
     {
       "name": "print-forge-sans",
-      "regular": "assets/fonts/Helvetica.ttf"
+      "regular": "assets/fonts/liberation-sans/LiberationSans-Regular.ttf"
     }
   ],
   "pages": [

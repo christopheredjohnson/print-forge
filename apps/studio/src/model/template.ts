@@ -1,4 +1,5 @@
 /** Conversion from the Studio model to a Print Forge template and dataset. */
+import { fontFamily, fontStyle, FONTS, hasStyle, type FontStyle } from "./fonts";
 import { geometry } from "./geometry";
 import { UPLOAD_PREFIX, usesUploads } from "./image";
 import { recordObject, requiredFields } from "./project";
@@ -6,10 +7,6 @@ import { toCsv } from "./csv";
 import { round } from "./units";
 import type { Project, StudioElement } from "./types";
 
-export const FONT_FAMILY = "studio-sans";
-/** Paths resolve against the Studio server's asset directory (examples/ by default). */
-export const FONT_REGULAR = "assets/fonts/Helvetica.ttf";
-export const FONT_BOLD = "assets/fonts/Helvetica-Bold.ttf";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type TemplateJson = { [key: string]: Json };
@@ -35,10 +32,14 @@ export function exportElement(el: StudioElement, frameH: number): TemplateJson {
         position: position(el.h),
         value: el.value,
         font_size: points(el.fontSize),
-        font: FONT_FAMILY,
+        // An id missing from the catalog is exported as-is and left
+        // undeclared, so the engine rejects it rather than substituting a
+        // built-in PDF font; Studio reports it first (checks.ts).
+        font: fontFamily(el.fontFamily)?.name ?? el.fontFamily,
         color: hex(el.color),
       };
-      if (el.bold) out.font_style = "bold";
+      const style = fontStyle(el.bold, el.italic);
+      if (style !== "regular") out.font_style = style;
       if (el.align !== "left") out.align = el.align;
       if (el.overflow !== "error") out.overflow = el.overflow;
       return out;
@@ -64,10 +65,31 @@ export function exportElement(el: StudioElement, frameH: number): TemplateJson {
   }
 }
 
+/** Template `fonts` entries for the catalog families the text uses, with
+ * only the styles it uses. `regular` is always declared because the template
+ * schema requires it. A style the family doesn't have stays undeclared, so the
+ * engine reports it instead of drawing another style. Paths resolve against
+ * the Studio server's asset directory (examples/ by default). */
+export function usedFonts(project: Project): TemplateJson[] {
+  const styles = new Map<string, Set<FontStyle>>();
+  for (const el of project.elements) {
+    if (el.type !== "text") continue;
+    const used = styles.get(el.fontFamily) ?? new Set<FontStyle>();
+    used.add(fontStyle(el.bold, el.italic));
+    styles.set(el.fontFamily, used);
+  }
+  return FONTS.filter((family) => styles.has(family.id)).map((family) => {
+    const out: TemplateJson = { name: family.name, regular: family.files.regular };
+    for (const style of ["bold", "italic", "bold_italic"] as const) {
+      if (styles.get(family.id)!.has(style) && hasStyle(family, style)) out[style] = family.files[style]!;
+    }
+    return out;
+  });
+}
+
 export function buildTemplate(project: Project): TemplateJson {
   const g = geometry(project);
-  const font: TemplateJson = { name: FONT_FAMILY, regular: FONT_REGULAR };
-  if (project.elements.some((e) => e.type === "text" && e.bold)) font.bold = FONT_BOLD;
+  const fonts = usedFonts(project);
   const metadata = { title: project.name, author: "Print Forge Studio" };
 
   const required = new Set(requiredFields(project));
@@ -78,7 +100,7 @@ export function buildTemplate(project: Project): TemplateJson {
       name: project.name,
       document: { width: inches(g.w), height: inches(g.h), bleed: inches(g.bleed), metadata },
       fields,
-      fonts: [font],
+      fonts,
       pages: [{ elements: project.elements.map((e) => exportElement(e, g.h)) }],
     };
   }
@@ -106,7 +128,7 @@ export function buildTemplate(project: Project): TemplateJson {
     name: project.name,
     document: { width: inches(s.pageW), height: inches(s.pageH), metadata },
     fields: [labels],
-    fonts: [font],
+    fonts,
     pages: [{ elements: [repeater] }],
   };
 }

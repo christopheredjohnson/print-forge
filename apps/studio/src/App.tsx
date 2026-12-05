@@ -3,7 +3,7 @@ import { loadProject } from "./api";
 import { Editor } from "./components/Editor";
 import { ModeratorPanel } from "./components/ModeratorPanel";
 import { StartScreen } from "./components/StartScreen";
-import { isProject } from "./model/project";
+import { migrateProject } from "./model/project";
 import { navigate, useRoute } from "./router";
 import { useEditor } from "./store";
 import { track } from "./session";
@@ -21,9 +21,10 @@ function ProjectRoute({ id }: { id: string }) {
     loadProject(id)
       .then((stored) => {
         if (cancelled) return;
-        if (!isProject(stored.project)) throw new Error("This project was saved by an incompatible version of Studio.");
-        open(stored.project, stored.updated_at);
-        track("project_opened", { kind: stored.project.kind });
+        const project = migrateProject(stored.project);
+        if (!project) throw new Error("This project was saved by an incompatible version of Studio.");
+        open(project, stored.updated_at);
+        track("project_opened", { kind: project.kind });
       })
       .catch((e: Error) => !cancelled && setError(e.message));
     return () => {
