@@ -109,3 +109,5 @@ On 2026-12-03 the editor was exercised end to end against the Studio server:
    "start at label N" option for partly used sheets?
 7. Explicit save vs. autosave: does anyone lose work or expect autosave?
 8. Is a proof step before export valued or skipped?
+9. Can authors add a logo at a size that prints sharply, and do they understand
+   the image-resolution message and its *Resize for 300 DPI* fix?

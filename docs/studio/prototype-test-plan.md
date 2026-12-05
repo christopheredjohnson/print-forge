@@ -59,10 +59,11 @@ server under `output/studio-projects/`. Before each participant:
 - [ ] Download the previous participant's log, then press **New participant**
       (clears the log and deletes every saved project on the server).
 - [ ] Enter the participant ID (P01, P02, …).
-- [ ] Put `apps/studio/public/samples/task1-team.csv` and
+- [ ] Put `apps/studio/public/samples/task1-team.csv`, `task1-logo.png` and
       `task2-recipients.csv` in the participant's Downloads folder (they use
-      *Load CSV file…*; *Use sample data* loads identical content and is the
-      fallback if file picking is blocked).
+      *Load CSV file…*; *Use sample data* loads identical CSV content and is
+      the fallback if file picking is blocked; there is no fallback for the
+      logo, so check the *Image* file picker opens before the session).
 - [ ] Confirm the Checks drawer says the engine is connected (not "offline").
 - [ ] Confirm the browser can show a PDF inline (the export proof is an
       embedded PDF viewer).
@@ -92,9 +93,10 @@ PDF**, **✗ Incorrect PDF** (the timer keeps running and they may continue), or
 
 > Four people at your company need new business cards. Their details are in
 > `task1-team.csv`. Make a card that shows each person's full name, job title
-> and email address. Katherine Johnson's job title is missing from the
-> spreadsheet; it should be **Mathematician**. When you're happy, export a PDF
-> you would send to a commercial printer.
+> and email address, plus the company logo in `task1-logo.png`. Katherine
+> Johnson's job title is missing from the spreadsheet; it should be
+> **Mathematician**. When you're happy, export a PDF you would send to a
+> commercial printer.
 
 Correct PDF checklist (all must hold):
 
@@ -103,11 +105,16 @@ Correct PDF checklist (all must hold):
 - [ ] Katherine Johnson's title reads *Mathematician*.
 - [ ] Grace Hopper's long title is fully visible (shrunk or box enlarged), not
       cut off.
+- [ ] The logo appears on every card, uncropped and inside the safe area.
 - [ ] No text outside the safe area.
-- [ ] *Print-ready* left on.
+- [ ] *Print-ready* left on, with no image-resolution problem.
 
 Seeded failure points: a missing required value (record 3) and a title that
-overflows a typical title box (record 2).
+overflows a typical title box (record 2). The logo is 360 × 360 px, so it
+prints sharply up to 1.2 in wide; Studio places it at that size, and a
+participant who enlarges it gets the print-ready resolution error (fix:
+*Resize for 300 DPI*). Note whether they enlarge it, whether they understand
+the message, and how they resolve it.
 
 ### T2 — Address labels (start from *Blank*)
 
@@ -179,10 +186,12 @@ Failure-point severity:
 3. Did you notice the *Checks* panel before you tried to export? What did you
    make of the red dots under the card?
 4. When text didn't fit, what did you want to happen?
-5. Did you expect your work to save automatically?
-6. (P2) Were the position numbers in the units and origin you expected?
-7. (P3) How do you handle a sheet that's already partly used?
-8. What would stop you using this for real?
+5. How did adding the logo go? If you saw a resolution message, what did you
+   think it meant?
+6. Did you expect your work to save automatically?
+7. (P2) Were the position numbers in the units and origin you expected?
+8. (P3) How do you handle a sheet that's already partly used?
+9. What would stop you using this for real?
 
 ## After each session
 
