@@ -13,7 +13,7 @@ so additional renderers can be added without changing the project format.
 ```text
 apps/cli           Command-line entry point
 apps/studio        Studio web editor (React + TypeScript, Vite)
-apps/studio-server Studio API server wrapping validation, layout and PDF
+apps/studio-web    Studio app (Laravel for Rust) serving the editor and its API
 crates/application Reusable render-job orchestration and typed outcomes
 crates/template    Serializable template schema
 crates/dataset     CSV and JSON dataset loading
@@ -333,45 +333,64 @@ added compatibly.
 
 Studio is a browser editor for data-driven business cards and sheet labels,
 with text, lines, boxes, QR codes and images (PNG, JPEG or SVG logos and
-photos). The editor (`apps/studio`) talks to `print-forge-studio`
-(`apps/studio-server`), which checks every record and renders PDFs with the
-same crates as the CLI and stores projects as JSON files.
+photos). The editor (`apps/studio`) talks to the Studio app
+(`apps/studio-web`), a [Laravel for Rust](https://laravel.com/rust)
+application that checks every record and renders PDFs with the same crates as
+the CLI, keeps projects in SQLite, and stores uploaded images on a Laravel
+storage disk. Laravel for Rust needs Rust 1.99, so the Studio app is its own
+Cargo workspace; its `rust-toolchain.toml` selects that toolchain.
+
+Set it up once:
+
+```sh
+cd apps/studio-web
+cp .env.example .env
+cargo run -- key:generate
+cargo run -- migrate
+```
 
 Run both for development (Node 18+), then open http://localhost:5173:
 
 ```sh
-cargo run -p print-forge-studio-server
+cd apps/studio-web && cargo run -- serve
 ```
 
 ```sh
 cd apps/studio && npm install && npm run dev
 ```
 
-Or build the editor and serve everything from one process on
-http://127.0.0.1:8787:
+Or build the editor into `apps/studio-web/public/` and serve everything from
+one process on http://127.0.0.1:8787:
 
 ```sh
-cd apps/studio && npm ci && npm run build && cd ../..
-cargo run --release -p print-forge-studio-server -- --static-dir apps/studio/dist
+cd apps/studio && npm ci && npm run build
+cd ../studio-web && cargo run --release -- serve
 ```
 
-Server options: `--bind` (default `127.0.0.1:8787`), `--asset-dir` for fonts
-and other assets referenced by templates (default `examples`), and
-`--project-dir` (default `output/studio-projects`). Research and session
-material for the Studio MVP is in [docs/studio](docs/studio/README.md).
+Settings live in `apps/studio-web/.env`: `SERVER_HOST` and `SERVER_PORT`
+(default `127.0.0.1:8787`), `STUDIO_ASSET_DIR` for fonts and other assets
+referenced by templates (default `../../examples`, relative to
+`apps/studio-web`), `DATABASE_URL` for projects (default
+`storage/app/database.sqlite`), and `FILESYSTEM_DISK` for uploaded images
+(default `local`, in `storage/app/private`). Run its tests with `cargo test`
+in `apps/studio-web`. Projects saved by the earlier Studio server as JSON files
+import with `cargo run -- studio:import [directory]` (default
+`../../output/studio-projects`). Research and session material for the Studio
+MVP is in [docs/studio](docs/studio/README.md).
 
 Images authors add are uploaded with `POST /api/projects/{id}/uploads` (the
 request body is the file, at most 10 MB and 40 megapixels; the type is taken
 from the bytes) and served back from `GET /api/projects/{id}/uploads/{name}`.
-They are stored in `<project-dir>/<id>.uploads/` and deleted with the project.
-Templates refer to them as `uploads/<name>`, a reserved prefix; a check or
-render job that uses them names its `project`, and the server bundles those
-files together with the fonts from `--asset-dir` for the engine. Every other
-asset path must stay inside `--asset-dir`.
+They are stored on the storage disk under `projects/<id>/uploads/` and deleted
+with the project. Templates refer to them as `uploads/<name>`, a reserved
+prefix; a check or render job that uses them names its `project`, and the
+server bundles those files together with the fonts from `STUDIO_ASSET_DIR` for
+the engine. Every other asset path must stay inside the asset directory.
 
 ## Development
 
-The workspace requires Rust 1.88 or newer.
+The workspace requires Rust 1.88 or newer (the Studio app in
+`apps/studio-web` requires 1.99).
 
 ```sh
 cargo fmt --all -- --check

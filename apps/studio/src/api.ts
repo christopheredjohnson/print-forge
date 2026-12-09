@@ -1,4 +1,4 @@
-/** Client for the Studio server (apps/studio-server). */
+/** Client for the Studio app's JSON API (apps/studio-web). */
 import type { UploadedImage } from "./model/image";
 import type { Job } from "./model/template";
 import type { Project } from "./model/types";
