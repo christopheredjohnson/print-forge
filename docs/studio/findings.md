@@ -77,6 +77,7 @@ Severity: Critical · Major · Minor (definitions in the test plan).
 | 6 | Label stock selection / partial sheets | | |
 | 7 | Save vs. autosave | | |
 | 8 | Proof step | | |
+| 9 | Logo size and image resolution | | |
 
 ## Scope decisions
 
