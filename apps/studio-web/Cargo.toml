@@ -1,0 +1,41 @@
+[package]
+name = "print-forge-studio-web"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Laravel for Rust needs Rust 1.99, so the Studio app builds on its own rather
+# than raising the toolchain for the whole print-forge workspace.
+[workspace]
+
+# Keep `app` as the library name: tests import application types from `app::*`.
+[lib]
+name = "app"
+
+[[bin]]
+name = "print-forge-studio"
+path = "src/main.rs"
+
+[dependencies]
+laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite"] }
+mimalloc = "0.1"
+print-forge-application = { path = "../../crates/application" }
+print-forge-dataset = { path = "../../crates/dataset" }
+print-forge-pdf = { path = "../../crates/pdf" }
+print-forge-template = { path = "../../crates/template" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros"] }
+tracing = "0.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

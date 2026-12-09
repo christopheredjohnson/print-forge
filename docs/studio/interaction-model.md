@@ -60,8 +60,8 @@ On 2026-12-03 the editor was exercised end to end against the Studio server:
 
 ## Images
 
-- **Storage.** Uploads live beside the project on the Studio server, in
-  `<project-dir>/<id>.uploads/<hash>.<ext>`, and are deleted with it. The name
+- **Storage.** Uploads live with the project on the Studio app's storage
+  disk, at `projects/<id>/uploads/<hash>.<ext>`, and are deleted with it. The name
   is a hash of the file, so re-uploading the same logo stores it once. Files
   replaced or deleted in the editor stay until the project is deleted, so undo
   can bring them back.

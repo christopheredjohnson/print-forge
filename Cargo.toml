@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "apps/cli",
-    "apps/studio-server",
     "crates/application",
     "crates/dataset",
     "crates/engine",
@@ -11,6 +10,9 @@ members = [
     "crates/validation",
 ]
 default-members = ["apps/cli"]
+# Studio (apps/studio-web) is a Laravel for Rust app that needs Rust 1.99, so it
+# builds as its own workspace.
+exclude = ["apps/studio-web"]
 
 [workspace.package]
 version = "0.1.0"
@@ -20,7 +22,6 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
-axum = "0.8.9"
 barcoders = { version = "2.0.0", default-features = false, features = ["std"] }
 clap = { version = "4.6.6", features = ["derive"] }
 csv = "1.4.0"
@@ -30,9 +31,6 @@ qrcodegen = "1.8.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 thiserror = "2.0.20"
-tokio = { version = "1.54.1", features = ["fs", "macros", "net", "rt-multi-thread", "signal"] }
-tower = { version = "0.5.2", features = ["util"] }
-tower-http = { version = "0.6.6", features = ["fs"] }
 ttf-parser = "0.25.1"
 
 print-forge-dataset = { path = "crates/dataset" }

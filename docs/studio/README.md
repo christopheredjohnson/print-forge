@@ -15,15 +15,21 @@ and label workflows with real authors before building the full canvas.
 Sessions use the Studio web editor:
 
 - [`apps/studio`](../../apps/studio) — React + TypeScript editor (Vite).
-- [`apps/studio-server`](../../apps/studio-server) — a small axum server that
-  wraps the Print Forge validation, layout and PDF crates, and stores projects
-  as JSON files. Every check and every PDF in a session comes from the real
-  engine.
+- [`apps/studio-web`](../../apps/studio-web) — a Laravel for Rust app that
+  wraps the Print Forge validation, layout and PDF crates, keeps projects in
+  SQLite, and stores uploaded images on a storage disk. Every check and every
+  PDF in a session comes from the real engine.
+
+First time only (see the [README](../../README.md#studio)):
+
+```sh
+cd apps/studio-web && cp .env.example .env && cargo run -- key:generate && cargo run -- migrate
+```
 
 Development (two terminals, hot reload):
 
 ```sh
-cargo run -p print-forge-studio-server
+cd apps/studio-web && cargo run -- serve
 ```
 
 ```sh
@@ -34,12 +40,14 @@ cd apps/studio && npm install && npm run dev
 Session machine (one process, no Node needed at run time):
 
 ```sh
-cd apps/studio && npm ci && npm run build && cd ../..
-cargo run --release -p print-forge-studio-server -- --static-dir apps/studio/dist
+cd apps/studio && npm ci && npm run build
+cd ../studio-web && cargo run --release -- serve
 # then open http://127.0.0.1:8787/?moderator=1
 ```
 
-Projects are saved under `output/studio-projects/` (gitignored); change it with
-`--project-dir`. Font and image paths in templates resolve against
-`--asset-dir` (default `examples`). Task datasets live in
+Projects are saved in `apps/studio-web/storage/app/database.sqlite` and
+uploaded images in `apps/studio-web/storage/app/private/` (both gitignored);
+change them with `DATABASE_URL` and `FILESYSTEM_DISK` in
+`apps/studio-web/.env`. Font paths in templates resolve against
+`STUDIO_ASSET_DIR` (default: the repository's `examples` directory). Task datasets live in
 [`apps/studio/public/samples/`](../../apps/studio/public/samples/).

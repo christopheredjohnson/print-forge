@@ -41,6 +41,30 @@ jobs:
           cargo run -- render examples/specialty-elements.json examples/specialty-elements-data.json target/ci/specialty-elements.pdf
           cargo run -- render examples/product-catalog.json examples/product-catalog-data.json target/ci/product-catalog.pdf
 
+  studio-web:
+    name: Studio app format, lint, and test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/studio-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99"
+          components: rustfmt, clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/studio-web/target
+          key: ${{ runner.os }}-studio-web-${{ hashFiles('apps/studio-web/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-studio-web-
+      - run: cargo fmt -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
   studio:
     name: Studio editor typecheck, test, and build
     runs-on: ubuntu-latest

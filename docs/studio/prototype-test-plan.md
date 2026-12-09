@@ -1,7 +1,7 @@
 # Studio editor — moderated session plan
 
 Issue: PRI-31 · Editor: [`apps/studio`](../../apps/studio) and
-[`apps/studio-server`](../../apps/studio-server)
+[`apps/studio-web`](../../apps/studio-web)
 · Personas: [personas.md](personas.md) · Model under test:
 [interaction-model.md](interaction-model.md) · Results: [findings.md](findings.md)
 
@@ -48,13 +48,13 @@ Build the editor once and serve it from the Studio server, so the session
 machine runs a single process:
 
 ```sh
-cd apps/studio && npm ci && npm run build && cd ../..
-cargo run --release -p print-forge-studio-server -- --static-dir apps/studio/dist
+cd apps/studio && npm ci && npm run build
+cd ../studio-web && cargo run --release -- serve
 ```
 
 Open `http://127.0.0.1:8787/?moderator=1` (or press Ctrl+Shift+M). The
 moderator panel and its event log live in the browser; projects live on the
-server under `output/studio-projects/`. Before each participant:
+server, in `apps/studio-web/storage/app/database.sqlite`. Before each participant:
 
 - [ ] Download the previous participant's log, then press **New participant**
       (clears the log and deletes every saved project on the server).

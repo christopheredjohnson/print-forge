@@ -53,7 +53,7 @@ export interface QrElement extends BaseElement {
 export type ImageFit = "contain" | "cover" | "stretch";
 export type ImageFormat = "png" | "jpeg" | "svg";
 
-/** A logo or photo uploaded to the Studio server (see apps/studio-server/src/uploads.rs). */
+/** A logo or photo uploaded to the Studio server (see apps/studio-web/src/support/uploads.rs). */
 export interface ImageElement extends BaseElement {
   type: "image";
   /** Template asset path of the upload, `uploads/<hash>.<ext>`. */
